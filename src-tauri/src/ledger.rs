@@ -223,6 +223,7 @@ impl Ledger {
                 ("entries", "start_address_detail"),
                 ("entries", "end_address_detail"),
                 ("entries", "brand"),
+                ("entries", "invoiced"),
                 ("categories", "requires_route"),
                 ("addresses", "region_code"),
                 ("addresses", "aliases"),
@@ -300,6 +301,7 @@ impl Ledger {
                 ("entries", "start_address_detail", "TEXT NOT NULL DEFAULT ''"),
                 ("entries", "end_address_detail", "TEXT NOT NULL DEFAULT ''"),
                 ("entries", "brand", "TEXT NOT NULL DEFAULT ''"),
+                ("entries", "invoiced", "INTEGER NOT NULL DEFAULT 0 CHECK(invoiced IN (0,1))"),
                 ("addresses", "aliases", "TEXT NOT NULL DEFAULT '[]'"),
                 ("cars", "color", "TEXT NOT NULL DEFAULT ''"),
             ] {
@@ -719,10 +721,17 @@ impl Ledger {
                 let party = text(&d, "party");
                 let brand = text(&d, "brand");
                 let note = text(&d, "note");
+                let invoiced = match d.get("invoiced") {
+                    None => None,
+                    Some(Value::Bool(value)) => Some(*value),
+                    Some(value) if value == 0 || value == "0" => Some(false),
+                    Some(value) if value == 1 || value == "1" => Some(true),
+                    Some(_) => return Err("请选择有效的开票状态".into()),
+                };
                 if let Some(i) = i {
-                    c.execute("UPDATE entries SET car_id=?,date=?,kind=?,category=?,cents=?,party=?,note=?,start_address_id=?,end_address_id=?,start_address=?,end_address=?,start_address_detail=?,end_address_detail=?,brand=? WHERE id=?",params![car,date,k,cat,amount,party,note,start,end,snapshots[0],snapshots[1],start_detail,end_detail,brand,i]).map_err(err)?;
+                    c.execute("UPDATE entries SET car_id=?,date=?,kind=?,category=?,cents=?,party=?,note=?,start_address_id=?,end_address_id=?,start_address=?,end_address=?,start_address_detail=?,end_address_detail=?,brand=?,invoiced=COALESCE(?,invoiced) WHERE id=?",params![car,date,k,cat,amount,party,note,start,end,snapshots[0],snapshots[1],start_detail,end_detail,brand,invoiced,i]).map_err(err)?;
                 } else {
-                    c.execute("INSERT INTO entries(car_id,date,kind,category,cents,party,note,start_address_id,end_address_id,start_address,end_address,start_address_detail,end_address_detail,brand) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![car,date,k,cat,amount,party,note,start,end,snapshots[0],snapshots[1],start_detail,end_detail,brand]).map_err(err)?;
+                    c.execute("INSERT INTO entries(car_id,date,kind,category,cents,party,note,start_address_id,end_address_id,start_address,end_address,start_address_detail,end_address_detail,brand,invoiced) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",params![car,date,k,cat,amount,party,note,start,end,snapshots[0],snapshots[1],start_detail,end_detail,brand,invoiced.unwrap_or(false)]).map_err(err)?;
                 }
             }
             _ => return Err("不存在".into()),
@@ -848,6 +857,33 @@ mod tests {
 #[cfg(test)]
 mod regression_tests {
     use super::*;
+    #[test]
+    fn entry_invoice_status_defaults_to_no_and_survives_legacy_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let ledger = Ledger::open(&path).unwrap();
+        ledger.save("cars", json!({"plate":"A"})).unwrap();
+        let mut entry = json!({"car_id":1,"date":"2026-11-17","kind":"支出","category":"油费","amount":"1"});
+        ledger.save("entries", entry.clone()).unwrap();
+        assert_eq!(ledger.data().unwrap()["entries"][0]["invoiced"], 0);
+
+        entry["id"] = json!(1);
+        entry["invoiced"] = json!(true);
+        ledger.save("entries", entry.clone()).unwrap();
+        entry.as_object_mut().unwrap().remove("invoiced");
+        entry["note"] = json!("旧客户端编辑");
+        ledger.save("entries", entry.clone()).unwrap();
+        let data = Ledger::open(&path).unwrap().data().unwrap();
+        assert_eq!(data["entries"][0]["invoiced"], 1);
+        assert_eq!(data["entries"][0]["note"], "旧客户端编辑");
+
+        entry["invoiced"] = json!("0");
+        ledger.save("entries", entry.clone()).unwrap();
+        entry["invoiced"] = json!("未知");
+        assert!(ledger.save("entries", entry).is_err());
+        assert_eq!(ledger.data().unwrap()["entries"][0]["invoiced"], 0);
+    }
+
     #[test]
     fn car_deletion_requires_no_entries_and_removes_only_driver_links() {
         let dir = tempfile::tempdir().unwrap();let ledger = Ledger::open(dir.path().join("db")).unwrap();
@@ -1054,6 +1090,8 @@ mod migration_tests {
             assert_eq!(data["entries"][0]["id"], 9);
             assert_eq!(data["entries"][0]["cents"], 12345);
             assert_eq!(data["entries"][0]["car_id"], 42);
+            assert_eq!(data["entries"][0]["invoiced"], 0);
+            assert_eq!(data["entries"][0]["note"], "旧备注");
             assert!(data["entries"][0]["start_address"].is_null());
             // Historical freight without a route can still be edited.
             ledger.save("entries",json!({"id":9,"car_id":42,"date":"2026-10-31","kind":"收入","category":"运费","amount":"123.45","note":"旧备注"})).unwrap();

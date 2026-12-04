@@ -44,22 +44,23 @@ async function openImport(t, { kind = '收入', defaultCategory = '运费', requ
       { sheet: '乙表', details: 1, source_total: 5000, duplicates: 1, duplicate_total: 5000, count: 0, total: 0 },
     ],
   };
-  await openExcelImport({
+  const open = () => openExcelImport({
     service: { call: async (command, args) => {
       if (command === 'pick_excel_import') return { path: 'test.xlsx', sheets, sources, kind, default_category: defaultCategory, requires_party: requiresParty };
       assert.equal(command, 'import_excel');
       calls.push(structuredClone(args));
-      return { ...preview, party: args.options.party, kind: args.options.kind, category: args.options.category ?? args.options.sources.map(s => s.category).join('、') };
+      return { ...preview, party: args.options.party, kind: args.options.kind, invoiced: args.options.invoiced, category: args.options.category ?? args.options.sources.map(s => s.category).join('、') };
     } },
     categories,
     esc: value => String(value), money: cents => (cents / 100).toFixed(2),
     notify: message => notifications.push(message), load() {}, bindCalendarInput() {},
   });
+  await open();
   const dialog = dom.window.document.querySelector('dialog');
   const form = dialog.querySelector('form');
   form.elements.date.value = '2026-11-24';
   if (form.elements.party) form.elements.party.value = '测试';
-  return { dialog, form, calls, preview, notifications, Event: dom.window.Event };
+  return { dialog, form, calls, preview, notifications, open, Event: dom.window.Event };
 }
 
 test('司机工资 can preview and confirm without a counterparty', async t => {
@@ -69,10 +70,45 @@ test('司机工资 can preview and confirm without a counterparty', async t => {
   });
   assert.equal(form.elements.namedItem('party'), null);
   await dialog.querySelector('[data-check]').onclick();
-  assert.equal(dialog.querySelector('[data-preview] p').textContent, '2026-11-24 · 支出 / 司机工资');
+  assert.equal(dialog.querySelector('[data-preview] p').textContent, '2026-11-24 · 支出 / 司机工资 · 已开票：否');
   await dialog.querySelector('[data-import]').onclick();
   assert.equal(calls.length, 2);
   assert.ok(calls.every(call => call.options.party === ''));
+});
+
+test('changing the invoice checkbox requires a fresh preview for all selected payroll sources', async t => {
+  const sources = [
+    { sheet: '工资明细', category: '司机工资', enabled: true },
+    { sheet: '外包明细', category: '外包服务费', enabled: true },
+  ];
+  const { dialog, form, calls, open } = await openImport(t, { kind: '支出', requiresParty: false, sources });
+  const invoice = form.querySelector('input[type=checkbox][name=invoiced]');
+  const check = dialog.querySelector('[data-check]');
+  const submit = dialog.querySelector('[data-import]');
+  const summary = dialog.querySelector('[data-preview]');
+  assert.ok(invoice);
+  assert.equal(invoice.checked, false);
+  await check.onclick();
+  assert.equal(calls[0].options.invoiced, false);
+  assert.match(summary.textContent, /已开票：否/);
+  assert.equal(submit.disabled, false);
+
+  invoice.click();
+  assert.equal(submit.disabled, true);
+  assert.equal(summary.textContent, '');
+  await submit.onclick();
+  assert.equal(calls.length, 1);
+  await check.onclick();
+  assert.equal(calls[1].expected, null);
+  assert.equal(calls[1].options.invoiced, true);
+  assert.deepEqual(calls[1].options.sources, sources.map(({sheet, category}) => ({sheet, category})));
+  assert.match(summary.textContent, /已开票：是/);
+  assert.equal(submit.disabled, false);
+  await submit.onclick();
+  assert.deepEqual(calls[2].options, calls[1].options);
+  assert.equal(calls[2].expected.invoiced, true);
+  await open();
+  assert.equal(dialog.ownerDocument.querySelector('dialog[open] [name=invoiced]').checked, false);
 });
 
 test('mixed payroll can select only the fee from a shared sheet', async t => {
@@ -167,7 +203,7 @@ for (const [kind, defaultCategory, alternative] of [['收入', '运费', '其他
     assert.equal(calls.length, 1);
     await check.onclick();
     assert.deepEqual(calls[1].options, {
-      sheets: ['甲表', '乙表'], date: '2026-11-24', party: '测试', kind, category: alternative,
+      sheets: ['甲表', '乙表'], date: '2026-11-24', party: '测试', kind, category: alternative, invoiced: false,
     });
     assert.match(dialog.querySelector('[data-preview]').textContent, new RegExp(alternative));
     assert.equal(submit.disabled, false);

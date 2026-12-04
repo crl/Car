@@ -1,3 +1,4 @@
+import { installLedgerColumnSettings, ledgerHeaders } from '../ledger-columns.js';
 import { sortFilterOptions, compareFilterLabels } from '../filter-option-sort.js';
 import {createTextMatcher} from '../text-search.js';
 import test from 'node:test';
@@ -9,6 +10,8 @@ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const source=readFileSync(new URL('../app.js',import.meta.url),'utf8').replace(/^import .*;$/gm,'');
 function fixture(){return {drivers:[{id:1,name:'张师傅',phone:'13800138000',note:'夜班',car_ids:[1,2]},{id:2,name:'李师傅',phone:'',note:'',car_ids:[]}],cars:[{id:1,plate:'测试001',name:'旧车型',vin:'VIN1',note:'备注'},{id:2,plate:'测试002',name:'',vin:'',note:''}],categories:[{id:1,kind:'收入',name:'运费',active:1,requires_route:1},{id:2,kind:'支出',name:'油费',active:1,requires_route:0}],addresses:[{id:1,name:'上海',detail:'',active:1},{id:2,name:'杭州',detail:'',active:1}],entries:Array.from({length:81},(_,i)=>({id:i+1,car_id:i===80?2:1,date:'2026-10-'+String(25+i%7).padStart(2,'0'),kind:i%2?'支出':'收入',category:i%2?'油费':'运费',cents:10000,start_address_id:i%3?1:null,end_address_id:i%3?2:null,start_address:i%3?'上海':null,end_address:i%3?'杭州':null,start_address_detail:i===1?'小区602室':'',end_address_detail:i===1?'园区8号':'',party:i%2?'油站':'客户',note:'备注'}))}}
 async function page(route,{admin=true,empty=false}={}){const dom=new JSDOM(html,{url:'http://tauri.localhost/#'+route,runScripts:'outside-only'}),w=dom.window,calls=[],data=fixture();
+ w.ledgerHeaders=ledgerHeaders;
+ w.installLedgerColumnSettings=installLedgerColumnSettings;
  w.sortFilterOptions=sortFilterOptions;
  w.compareFilterLabels=compareFilterLabels;
  w.isDesktop=true;
@@ -149,6 +152,216 @@ test('ledger pagination, intersecting filters, clear and export use all filtered
  w.clearFilters();assert.match(d.querySelector('#subtotal').textContent,/81 笔/);
  assert.equal(d.querySelectorAll('#vehicleEntries tr').length,50);
 }finally{h.close()}});
+test('ledger invoice and note columns align with their headings for guests and batch selection',async()=>{
+ for(const admin of [false,true]){
+  const h=await page('/entries',{admin}),{w}=h,d=w.document,state=fixture();
+  try{
+   const [income,expense]=state.entries;
+   income.note='';
+   expense.invoiced=1;
+   expense.note='由3笔合并 <原始备注>';
+   state.entries=[income,expense];
+   w.service.request=async()=>({ok:true,json:async()=>state});
+   await w.load();
+   const table=d.querySelector('.vehicle-entries');
+   const headers=()=>[...table.tHead.rows[0].cells].map(cell=>cell.textContent);
+   const checkRows=()=>{
+    assert.deepEqual(headers().slice(-4),['品牌','已开票 ▾','备注 ▾','操作']);
+    const rows=[...table.tBodies[0].rows];
+    assert.equal(rows.length,2);
+    for(const row of rows){
+     assert.deepEqual([...row.cells].map(cell=>cell.dataset.label),[...headers().slice(0,-4),'品牌','已开票','备注','操作']);
+     const isExpense=row.querySelector('.badge').textContent==='支出';
+     assert.equal(row.querySelector('[data-label="已开票"]').textContent,isExpense?'是':'否');
+     assert.equal(row.querySelector('[data-label="备注"]').textContent,isExpense?expense.note:income.note);
+     const actions=row.querySelector('[data-label="操作"]');
+     assert.equal(actions.textContent,admin?'编辑':'只读');
+     assert.equal(Boolean(actions.querySelector('button')),admin);
+    }
+   };
+   checkRows();
+   if(admin){
+    d.querySelector('#ledgerBatchToggle').click();
+    checkRows();
+   }
+   w.toggleAllKinds();
+   assert.equal(table.tBodies[0].rows[0].cells[0].colSpan,headers().length);
+  }finally{h.close()}
+ }
+});
+test('column changes preserve active filters, sort, pagination, markers and batch selection', async () => {
+ const h=await page('/entries'), {w}=h, d=w.document, state=fixture();
+ try {
+  state.cars[0].color='purple';
+  state.entries.forEach((entry,index)=>{entry.cents+=index});
+  w.service.request=async()=>({ok:true,json:async()=>state});
+  await w.load();
+  const table=d.querySelector('.all-ledger-table'), body=table.tBodies[0];
+  const visible=row=>[...row.cells].filter(cell=>!cell.hidden).map(cell=>cell.dataset.column);
+  const search=d.querySelector('#ledgerSearch');
+  search.value='测试001';search.dispatchEvent(new w.Event('input'));
+  w.toggleAllKinds();w.toggleKind({checked:true,value:'收入'});
+  w.toggleVehicleLedgerSort('amount');w.goVehiclePage(2);
+  const subtotal=d.querySelector('#subtotal').textContent;
+  const pagination=d.querySelector('#vehiclePagination').textContent;
+  const rows=[...body.rows], amounts=rows.map(row=>row.querySelector('.amount').textContent);
+  assert.equal(rows.length,20);
+  table.querySelector('[data-column="actions"] button').click();
+  const panel=d.querySelector('#ledgerColumnSettings');
+  const choice=(key,selector)=>panel.querySelector(`[data-key="${key}"] ${selector}`);
+  const list=panel.querySelector('.column-choices');
+  assert.equal(list.querySelector('button'),null);
+  const dragColumn=(key,destination,cancel=false)=>{
+   list.setPointerCapture=()=>{};
+   d.elementFromPoint=()=>choice(destination,'label');
+   const pointer=(type,clientY=20)=>new w.PointerEvent(type,{bubbles:true,isPrimary:true,pointerId:1,clientY});
+   choice(key,'.column-grip').dispatchEvent(pointer('pointerdown'));
+   const ghost=panel.querySelector('.column-drag-ghost'), start=ghost.style.transform;
+   assert.equal(ghost.querySelector('label').textContent,choice(key,'label').textContent);
+   assert.ok(ghost.inert);
+   list.dispatchEvent(pointer('pointermove',80));
+   assert.notEqual(ghost.style.transform,start);
+   assert.ok(choice(destination,'label').parentElement.hasAttribute('data-drop-edge'));
+   list.dispatchEvent(pointer(cancel?'pointercancel':'pointerup',80));
+   assert.equal(panel.querySelector('.column-drag-ghost, .drag-source, [data-drop-edge]'),null);
+   list.dispatchEvent(pointer('lostpointercapture'));
+  };
+  const initialOrder=visible(table.tHead.rows[0]);
+  dragColumn('date','amount',true);
+  assert.deepEqual(visible(table.tHead.rows[0]),initialOrder);
+  dragColumn('amount','date');
+  choice('brand','input').click();choice('kind','input').click();
+  assert.ok(panel.matches(':popover-open'));
+  assert.equal(search.value,'测试001');
+  assert.equal(d.querySelector('#subtotal').textContent,subtotal);
+  assert.equal(d.querySelector('#vehiclePagination').textContent,pagination);
+  const headers=visible(table.tHead.rows[0]);
+  assert.deepEqual(headers,['amount','date','vehicle','project','route','party','invoiced','note','actions']);
+  assert.equal(table.tHead.querySelector('[aria-sort="descending"]').dataset.column,'amount');
+  for(const [i,row] of rows.entries()){
+   assert.equal(body.rows[i],row);
+   assert.deepEqual(visible(row),headers);
+   assert.equal(row.cells[0].textContent,amounts[i]);
+   assert.equal(row.querySelector('.vehicle-row-marker').parentElement,row.cells[0]);
+  }
+  d.querySelector('#ledgerBatchToggle').click();
+  const box=body.querySelector('.ledger-select input');box.click();
+  dragColumn('brand','party');choice('brand','input').click();
+  assert.equal(d.querySelector('#ledgerBatchCount').textContent,'已选 1 笔');
+  assert.equal(box.checked,true);
+  assert.equal(body.rows[0].querySelector('.vehicle-row-marker').parentElement,box.parentElement);
+  assert.equal(visible(body.rows[0]).indexOf('brand')+1,visible(body.rows[0]).indexOf('party'));
+  search.value='无匹配记录';search.dispatchEvent(new w.Event('input'));
+  assert.equal(body.rows[0].cells[0].colSpan,visible(table.tHead.rows[0]).length);
+  choice('date','input').click();
+  assert.equal(body.rows[0].cells[0].colSpan,visible(table.tHead.rows[0]).length);
+  w.clearFilters();
+  assert.match(d.querySelector('#subtotal').textContent,/81 笔/);
+ } finally {h.close()}
+});
+test('guests can restore every hidden column from either entry point and keep preferences across views', async () => {
+ const h=await page('/entries',{admin:false}), {w}=h, d=w.document;
+ try {
+  const headers=()=>[...d.querySelectorAll('.vehicle-entries th:not([hidden])')].map(th=>th.dataset.column);
+  const initial=headers();
+  d.querySelector('.toolbar [aria-controls="ledgerColumnSettings"]').click();
+  for(const input of d.querySelectorAll('.column-choice input'))input.click();
+  assert.deepEqual(headers(),['actions']);
+  assert.equal(d.querySelector('#vehicleEntries [data-column="actions"]').textContent,'只读');
+  w.navigateWorkspace('#/cars/1');
+  assert.ok(headers().includes('date'));
+  assert.equal(d.querySelector('#ledgerColumnSettings'),null);
+  w.navigateWorkspace('#/entries');
+  assert.deepEqual(headers(),['actions']);
+  d.querySelector('th [aria-controls="ledgerColumnSettings"]').click();
+  d.querySelector('.column-reset').click();
+  assert.deepEqual(headers(),initial);
+  assert.equal(d.querySelectorAll('.column-choice input:checked').length,10);
+ } finally {h.close()}
+});
+test('guests can combine ledger invoice and note filters before pagination and clear them',async()=>{
+ const h=await page('/entries',{admin:false}),{w}=h,d=w.document,state=fixture();
+ try{
+  const [merged,blank]=state.entries;
+  Object.assign(merged,{invoiced:1,note:'由3笔合并',date:'2026-10-01'});
+  Object.assign(blank,{invoiced:true,note:'',date:'2026-10-01'});
+  state.entries[2].note=merged.note;
+  state.entries[2].date='2026-10-01';
+  state.entries[3].note='';
+  w.service.request=async()=>({ok:true,json:async()=>state});
+  await w.load();
+  const notes=()=>[...d.querySelectorAll('#vehicleEntries [data-label="备注"]')].map(cell=>cell.textContent);
+  const subtotal=()=>d.querySelector('#subtotal').textContent;
+  const header=side=>d.querySelector('.vehicle-entries th [aria-controls="'+side+'RoutePopover"]');
+  const setChoice=(side,value,checked)=>{
+   const input=[...d.querySelectorAll('#'+side+'RouteChoices input')].find(box=>box.value===value);
+   assert.ok(input,'missing '+side+' option '+value);
+   input.checked=checked;w.toggleRoute(side,input);
+  };
+  assert.equal(notes().length,20);
+  assert.ok(!notes().includes(merged.note));
+  w.openRouteFilter(header('invoiced'),'invoiced');
+  assert.deepEqual([...d.querySelectorAll('#invoicedRouteChoices label')].map(label=>label.textContent).sort(),['否','是']);
+  w.toggleAllRoutes('invoiced');setChoice('invoiced','是',true);
+  assert.match(subtotal(),/2 笔/);
+  assert.deepEqual(notes().sort(),['',merged.note]);
+  w.openRouteFilter(header('note'),'note');
+  assert.match(d.querySelector('#noteRouteChoices').textContent,/（空白）/);
+  const search=d.querySelector('#noteRouteSearch');
+  search.value='合并';w.renderRouteFilters('note');
+  assert.deepEqual([...d.querySelectorAll('#noteRouteChoices label')].map(label=>label.textContent),[merged.note]);
+  w.toggleAllRoutes('note');setChoice('note',merged.note,true);
+  assert.deepEqual(notes(),[merged.note]);
+  search.value='';w.renderRouteFilters('note');
+  setChoice('note',merged.note,false);setChoice('note','',true);
+  assert.deepEqual(notes(),['']);
+  assert.equal(d.querySelector('#vehicleEntries [data-label="已开票"]').textContent,'是');
+  assert.match(subtotal(),/1 笔/);
+  assert.ok(header('invoiced').classList.contains('is-filtered'));
+  assert.ok(header('note').classList.contains('is-filtered'));
+  w.clearFilters();
+  assert.match(subtotal(),/81 笔/);
+  assert.equal(notes().length,20);
+  assert.ok(!header('invoiced').classList.contains('is-filtered'));
+  assert.ok(!header('note').classList.contains('is-filtered'));
+ }finally{h.close()}
+});
+test('entry forms default to uninvoiced and save invoice changes for income and expenses',async()=>{
+ const h=await page('/entries'),{w}=h,d=w.document,state=fixture();
+ try{
+  const [expense,income]=state.entries.slice(1,3);
+  expense.invoiced=1;
+  state.entries=[expense,income];
+  const saved=[];
+  w.service.request=async(path,options)=>{
+   if(path==='/api/entries'&&options?.method==='POST'){
+    const entry=JSON.parse(options.body);
+    saved.push(entry);
+    state.entries.find(row=>row.id===Number(entry.id)).invoiced=entry.invoiced;
+   }
+   return {ok:true,json:async()=>state};
+  };
+  await w.load();
+  const form=d.querySelector('#form');
+  w.entryForm(1);
+  assert.equal(form.elements.invoiced.value,'0');
+  await w.requestClose();
+  for(const [entry,previous,next] of [[expense,'1','0'],[income,'0','1']]){
+   w.editLedgerEntry(entry.id);
+   const select=form.elements.invoiced;
+   assert.deepEqual([...select.options].map(option=>option.textContent).sort(),['否','是']);
+   assert.equal(select.value,previous);
+   select.value=next;
+   await form.onsubmit({preventDefault(){}});
+   assert.equal(saved.at(-1)?.invoiced,next==='1');
+   assert.equal(saved.at(-1)?.note,entry.note);
+   assert.equal(saved.at(-1)?.kind,entry.kind);
+   w.editLedgerEntry(entry.id);
+   assert.equal(form.elements.invoiced.value,next);
+   await w.requestClose();
+  }
+ }finally{h.close()}
+});
 test('salary entry forms hide the counterparty and preserve existing salary data on edit',async()=>{
  const h=await page('/entries'),{w}=h,d=w.document,state=fixture();
  try{
@@ -884,4 +1097,35 @@ test('vehicle color applies to both ledger layouts and stays left of selection',
   await w.load();
   assert.equal(markers().length,0);
  }finally{h.close()}
+});
+test('category name headers sort each list independently and preserve filtered rows', async () => {
+ const h = await page('/categories', {admin:false});
+ try {
+  const {w} = h, state = fixture();
+  state.categories.push(
+   {id:3, kind:'支出', name:'保险费', active:1},
+   {id:4, kind:'支出', name:'材料费', active:1},
+   {id:5, kind:'收入', name:'补贴', active:1}
+  );
+  w.service.request = async () => ({ok:true, json:async () => state});
+  await w.load();
+  const group = i => w.document.querySelector('#category-group-' + i);
+  const names = i => [...group(i).querySelectorAll('tbody tr:not([hidden])')].map(row => row.cells[0].textContent);
+  const sort = i => group(i).querySelector('th button').click();
+  assert.deepEqual(names(1), ['油费','保险费','材料费']);
+  w.filterCategories('baoxian', 1);
+  sort(1);
+  assert.deepEqual(names(1), ['保险费']);
+  w.filterCategories('', 1);
+  assert.deepEqual(names(1), ['保险费','材料费','油费']);
+  assert.deepEqual(names(0), ['运费','补贴']);
+  sort(0);
+  sort(1);
+  assert.deepEqual(names(1), ['油费','材料费','保险费']);
+  assert.deepEqual(names(0), ['补贴','运费']);
+  await w.load();
+  assert.equal(group(1).querySelector('th').getAttribute('aria-sort'), 'descending');
+  assert.deepEqual(names(1), ['油费','材料费','保险费']);
+  assert.equal(group(0).querySelector('th').getAttribute('aria-sort'), 'ascending');
+ } finally { h.close(); }
 });

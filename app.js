@@ -1,5 +1,6 @@
 import { sortFilterOptions, compareFilterLabels } from './filter-option-sort.js';
 import { openExcelImport } from './excel-import.js';
+import { installLedgerColumnSettings, ledgerHeaders } from './ledger-columns.js';
 import { createTextMatcher } from './text-search.js';
 import { service, confirmDialog, alertDialog, refreshAccount, onAccountChange, isDesktop } from './desktop.js';
 import { createLanSettings } from './lan-settings.js';
@@ -180,7 +181,7 @@ function captureVehicleSource(){
    renderLedgerVehicleFilter();
    renderKindFilters();
    renderProjectFilters();
-   for(const side of ['start','end','party'])renderRouteFilters(side);
+   for(const side of allLedgerFilterKeys)renderRouteFilters(side);
    renderVehicleEntries(true);
   }else if(page==='/drivers')renderDriverRows();
   else{renderLedgerVehicleFilter();render()}
@@ -207,6 +208,7 @@ function mountRoute(hash){
  if(page==='/'||page==='/cars'){installLedgerVehicleFilter();installVehicleDriverFilter()}
 }
 function navigateWorkspace(hash){
+ applyLedgerColumnLayout=null;
  filterTableSort=null;
  ledgerBatchMode=false;
  const next=workspacePage(hash);
@@ -221,7 +223,7 @@ function navigateWorkspace(hash){
  $('ledgerCalendar')?.remove();
  calendarTarget=null;
  vehicleProjectSelection=vehicleKindSelection=ledgerVehicleSelection=vehicleDriverSelection=null;
- for(const side of ['start','end','party'])vehicleRouteSelection[side]=null;
+ for(const side of allLedgerFilterKeys)vehicleRouteSelection[side]=null;
  vehicleDateAscending=false;
  vehicleSortColumn='date';
  vehicleAmountAscending=false;
@@ -240,16 +242,42 @@ function formState(){return JSON.stringify([...new FormData($('form')).entries()
 async function requestClose(){if($('save').disabled){const refresh=$('refreshAddressMerge');if(!refresh||refresh.disabled)return;}if(formState()!==initialForm&&!await confirmDialog('还有未保存的内容，确定放弃修改？'))return;if(subview){restoreEntry();return}$('modal').close();returnFocus?.focus()}
 $('modal').addEventListener('cancel',e=>{e.preventDefault();requestClose()});
 $('modal').addEventListener('close',()=>{if($('refreshAddressMerge'))$('save').disabled=false;if($('ledgerCalendar')?.closest('dialog')===$('modal'))$('ledgerCalendar').hidePopover()});
-function refreshTables(){document.querySelectorAll('table').forEach(t=>{let headers=[...t.querySelectorAll('th')].map(x=>x.textContent);t.querySelectorAll('tbody tr').forEach(row=>[...row.cells].forEach((cell,i)=>{if(cell.colSpan===1)cell.dataset.label=headers[i]||''}));});document.querySelectorAll('td button').forEach(b=>{if(['编辑','记账','修改'].includes(b.textContent.trim()))b.classList.add('row-action');if(['删除','移除常用'].includes(b.textContent.trim()))b.classList.add('danger')});document.querySelectorAll('#entries tr').forEach(tr=>{let cells=tr.cells;if(cells.length<5)return;let income=cells[2].textContent==='收入';cells[2].innerHTML=`<span class="badge ${income?'income':'expense'}">${income?'收入':'支出'}</span>`;cells[4].classList.add('amount',income?'income':'expense');cells[4].textContent=(income?'+':'−')+cells[4].textContent});document.querySelectorAll('#cars tr').forEach(tr=>{if(tr.cells.length<7)return;[3,4,5].forEach(i=>tr.cells[i].classList.add('amount'));tr.cells[3].classList.add('income');tr.cells[4].classList.add('expense')})}
+function refreshTables(){document.querySelectorAll('table').forEach(t=>{let headers=[...t.querySelectorAll('th')].map(x=>x.dataset.label||x.textContent);t.querySelectorAll('tbody tr').forEach(row=>[...row.cells].forEach((cell,i)=>{if(!cell.hasAttribute('colspan'))cell.dataset.label=headers[i]||''}));});document.querySelectorAll('td button').forEach(b=>{if(['编辑','记账','修改'].includes(b.textContent.trim()))b.classList.add('row-action');if(['删除','移除常用'].includes(b.textContent.trim()))b.classList.add('danger')});document.querySelectorAll('#entries tr').forEach(tr=>{let cells=tr.cells;if(cells.length<5)return;let income=cells[2].textContent==='收入';cells[2].innerHTML=`<span class="badge ${income?'income':'expense'}">${income?'收入':'支出'}</span>`;cells[4].classList.add('amount',income?'income':'expense');cells[4].textContent=(income?'+':'−')+cells[4].textContent});document.querySelectorAll('#cars tr').forEach(tr=>{if(tr.cells.length<7)return;[3,4,5].forEach(i=>tr.cells[i].classList.add('amount'));tr.cells[3].classList.add('income');tr.cells[4].classList.add('expense')})}
 const originalRender=render;render=function(){originalRender();if(!$('cars').querySelector('.vehicle-link')&&$('search').value)$('cars').innerHTML='<tr><td colspan="7" class="empty">没有匹配的车辆，请调整搜索关键词。</td></tr>';if(!data.entries.length)$('entries').innerHTML='<tr><td colspan="7" class="empty">暂无账目，点击「记一笔账」开始记录。</td></tr>';else if(!$('entries').querySelector('td:nth-child(2)'))$('entries').innerHTML='<tr><td colspan="7" class="empty">没有符合筛选条件的账目，请调整条件或清空筛选。</td></tr>';refreshTables()};
-renderCategories=function(){document.querySelector('main').innerHTML='<p id="message" role="status"></p><p class="help">收入与支出类型分别维护。修改或删除不影响历史账目。</p><div class="category-lists">'+['收入','支出'].map((kind,i)=>`<section id="category-group-${i}"><div class="toolbar"><h2 class="${i?'expense':'income'}">${kind}类型</h2>${isAdmin?`<button onclick="categoryForm(null,'${kind}')">＋ 新增${kind}类型</button>`:''}<input aria-label="搜索${kind}类型" placeholder="搜索${kind}类型" oninput="filterCategories(this.value,${i})"></div><table><thead><tr><th>类型名称</th><th>路线要求</th><th>操作</th></tr></thead><tbody>${data.categories.filter(c=>c.active&&c.kind===kind).map(c=>`<tr><td>${esc(c.name)}</td><td>${c.requires_route?'必填':'选填'}</td><td>${isAdmin?`<button onclick="categoryForm(${c.id})">修改</button> <button onclick="removeCategory(${c.id})">删除</button>`:'只读'}</td></tr>`).join('')}</tbody></table><p class="category-empty help" ${data.categories.some(c=>c.active&&c.kind===kind)?'hidden':''}>暂无${kind}类型，可点击上方新增。</p></section>`).join('')+'</div>';refreshTables()};
+const categorySortDirections = new Map();
+const categoryNameOrder = new Intl.Collator('zh-CN', {numeric:true});
+function bindCategoryNameSort(button) {
+  const header = button.closest('th');
+  const body = header.closest('table').tBodies[0];
+  const group = button.closest('section').id;
+  function applySort(direction) {
+    header.setAttribute('aria-sort', direction);
+    const sign = direction === 'ascending' ? 1 : -1;
+    const rows = [...body.rows].sort((a, b) =>
+      sign * categoryNameOrder.compare(a.cells[0].textContent, b.cells[0].textContent)
+    );
+    body.append(...rows);
+  }
+  if (categorySortDirections.has(group)) applySort(categorySortDirections.get(group));
+  button.onclick = () => {
+    const direction = categorySortDirections.get(group) === 'ascending' ? 'descending' : 'ascending';
+    categorySortDirections.set(group, direction);
+    applySort(direction);
+  };
+}
+renderCategories=function(){document.querySelector('main').innerHTML='<p id="message" role="status"></p><p class="help">收入与支出类型分别维护。修改或删除不影响历史账目。</p><div class="category-lists">'+['收入','支出'].map((kind,i)=>`<section id="category-group-${i}"><div class="toolbar"><h2 class="${i?'expense':'income'}">${kind}类型</h2>${isAdmin?`<button onclick="categoryForm(null,'${kind}')">＋ 新增${kind}类型</button>`:''}<input aria-label="搜索${kind}类型" placeholder="搜索${kind}类型" oninput="filterCategories(this.value,${i})"></div><table><thead><tr><th scope="col" aria-sort="none"><button type="button" class="project-header-button category-name-sort" aria-label="按类型名称排序">类型名称</button></th><th>路线要求</th><th>操作</th></tr></thead><tbody>${data.categories.filter(c=>c.active&&c.kind===kind).map(c=>`<tr><td>${esc(c.name)}</td><td>${c.requires_route?'必填':'选填'}</td><td>${isAdmin?`<button onclick="categoryForm(${c.id})">修改</button> <button onclick="removeCategory(${c.id})">删除</button>`:'只读'}</td></tr>`).join('')}</tbody></table><p class="category-empty help" ${data.categories.some(c=>c.active&&c.kind===kind)?'hidden':''}>暂无${kind}类型，可点击上方新增。</p></section>`).join('')+'</div>';refreshTables();
+  document.querySelectorAll('.category-name-sort').forEach(bindCategoryNameSort);
+};
 function filterCategories(q,group){const section=$('category-group-'+group),matchText=createTextMatcher(q);let shown=0;section.querySelectorAll('tbody tr').forEach(r=>{r.hidden=!matchText(r.cells[0].textContent);if(!r.hidden)shown++});const empty=section.querySelector('.category-empty');empty.hidden=shown>0;empty.textContent=q?'没有匹配的类型，请调整搜索关键词。':'暂无类型，可点击上方新增。'}
 
 const originalAddresses=renderAddresses;renderAddresses=function(){originalAddresses();refreshTables()};
 const originalAddressRows=renderAddressRows;renderAddressRows=function(){originalAddressRows();refreshTables()};
 let vehicleProjectSelection=null;
 let vehicleKindSelection=null;
-const vehicleRouteSelection={start:null,end:null,party:null};
+const ledgerFilterTitles={start:'起点',end:'终点',party:'往来方',invoiced:'已开票',note:'备注'};
+const allLedgerFilterKeys=Object.keys(ledgerFilterTitles);
+const singleVehicleFilterKeys=['start','end','party'];
+const vehicleRouteSelection=Object.fromEntries(allLedgerFilterKeys.map(key=>[key,null]));
 let ledgerVehicleSelection=null;
 const projectKey=e=>JSON.stringify([e.kind,e.category]);
 function clearLedgerAddressFilter(){
@@ -282,19 +310,47 @@ function ledgerAddressMatcher(){
   return id==null?names.has(normalize(entry[side+'_address'])):String(id)===routeAddressId;
  });
 }
-function clearFilters(){if(detailId!==null||page==='/entries'){clearLedgerAddressFilter();if($('ledgerSearch'))$('ledgerSearch').value='';if($('filter'))$('filter').value='';ledgerVehicleSelection=null;renderLedgerVehicleFilter();vehicleProjectSelection=null;vehicleKindSelection=null;vehicleRouteSelection.start=null;vehicleRouteSelection.end=null;vehicleRouteSelection.party=null;renderRouteFilters('party');renderRouteFilters('start');renderRouteFilters('end');renderKindFilters();renderProjectFilters();$('start').value='';$('end').value='';renderVehicleEntries();return}vehicleDriverSelection=null;ledgerVehicleSelection=null;renderLedgerVehicleFilter();$('filter').value='';$('start').value='';$('end').value='';render()}
+function clearLedgerColumnFilters(){
+ for(const side of allLedgerFilterKeys){
+  vehicleRouteSelection[side]=null;
+  const search=$(side+'RouteSearch');
+  if(search)search.value='';
+  renderRouteFilters(side);
+ }
+}
+function clearFilters(){
+ ledgerVehicleSelection=null;
+ renderLedgerVehicleFilter();
+ if($('filter'))$('filter').value='';
+ $('start').value='';
+ $('end').value='';
+ if(detailId===null&&page!=='/entries'){
+  vehicleDriverSelection=null;
+  render();
+  return;
+ }
+ clearLedgerAddressFilter();
+ if($('ledgerSearch'))$('ledgerSearch').value='';
+ vehicleProjectSelection=null;
+ vehicleKindSelection=null;
+ clearLedgerColumnFilters();
+ renderKindFilters();
+ renderProjectFilters();
+ renderVehicleEntries();
+}
 function renderLoadedRoute(){arrangeWorkspace();if(page==='/drivers'){renderDrivers();return}if(page==='/entries'){renderAllLedger();return}if(detailId!==null){renderVehicleDetail();return}if(page==='/addresses'){renderAddresses();return}if(page==='/categories'){renderCategories();return}let prev=$('filter').value;$('filter').innerHTML='<option value="">全部车辆</option>'+options();$('filter').value=prev;render()}
 async function load(){try{let r=await service.request('/api/data');if(!r.ok)throw Error('读取失败');data=await r.json();renderLoadedRoute()}catch{let m=$('message');if(!m){document.querySelector('main').insertAdjacentHTML('afterbegin','<p id="message" role="alert"></p>');m=$('message')}m.innerHTML='读取失败，请检查服务。 <button class="secondary" onclick="load()">重试</button>'}}
 function showFieldError(name,message){let input=$('form').elements[name];if(!input)return false;input.setAttribute('aria-invalid','true');let label=input.closest('label')||input.parentElement;let error=document.createElement('p');error.className='field-error';error.id='error-'+name;error.textContent=message;label.append(error);input.setAttribute('aria-describedby',error.id);return true}
 function clearErrors(){$('form').querySelectorAll('.field-error').forEach(e=>e.remove());$('form').querySelectorAll('[aria-invalid]').forEach(e=>{e.removeAttribute('aria-invalid');e.removeAttribute('aria-describedby')});$('error').textContent=''}
 function openForm(title,html,path,id){$('ledgerCalendar')?.hidePopover();deletionContext=null;$('deleteRecord').hidden=true;returnFocus=document.activeElement;$('title').textContent=title;$('fields').innerHTML=html;bindEntryCalendar();bindAddressAliases();clearErrors();if(!$('modal').open)$('modal').showModal();initialForm=formState();$('fields').querySelector('input:not([type=hidden]),select,textarea')?.focus();$('save').textContent='保存';$('form').onsubmit=async e=>{e.preventDefault();if($('save').disabled)return;clearErrors();let f=$('form');let invalid=[...f.elements].find(x=>(x.name==='date'&&x.required&&!x.value)||(x.willValidate&&!x.checkValidity()));if(invalid){showFieldError(invalid.name,!invalid.value?'请填写此项':invalid.validationMessage);invalid.focus();return}let d=Object.fromEntries(new FormData(f));if(id)d.id=id;if(path==='/api/addresses'&&f.querySelector('.address-aliases'))d.aliases=new FormData(f).getAll('aliases');if(path==='/api/cars')d.driver_ids=new FormData(f).getAll('driver_ids').map(Number);if(path==='/api/categories')d.requires_route=f.elements.requires_route.checked;
 if(path==='/api/entries'){
+ d.invoiced=d.invoiced==='1';
  const edit=f.elements.id?data.entries.find(e=>e.id===Number(f.elements.id.value)):null;
  if(f.elements.party.disabled) d.party=edit?.kind===d.kind&&edit.category===d.category?edit.party||'':'';
  for(let side of ['start','end']){let input=f.elements[side+'_address'];let a=data.addresses.find(a=>(a.active||(edit&&edit[side+'_address_id']===a.id))&&addressLabel(a)===input.value);if(input.value&&!a){showFieldError(input.name,'请从候选列表选择有效地址');input.focus();return}if(f.elements[side+'_address_detail'].value.trim()&&!a){showFieldError(input.name,'填写详细地址前请选择地区');input.focus();return}d[side+'_address_id']=a?.id||null}if(Boolean(d.start_address_id)!==Boolean(d.end_address_id)){let name=d.start_address_id?'end_address':'start_address';showFieldError(name,'请补齐起点和终点');f.elements[name].focus();return}}
 $('save').disabled=true;$('save').textContent='保存中…';try{let r=await service.request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});let result=await r.json();if(!r.ok)throw Error(result.error||'保存失败');if(subview){let res=await service.request('/api/data');if(!res.ok)throw Error('地址已保存，列表刷新失败，请重试刷新');data=await res.json();let a=data.addresses.find(a=>a.active&&a.name===d.name.trim());let side=subview.side;restoreEntry();if(a){$('form').elements[side+'_address'].value=addressLabel(a)}notify('地址已新增，可继续记账');return}$('modal').close();await load();notify('保存成功');returnFocus?.focus()}catch(error){let message=error instanceof TypeError?'网络连接失败，请检查服务后重试':error.message||(typeof error==='string'?error:'保存失败，请重试');$('error').textContent=message;if(path==='/api/addresses'&&markAddressAliasConflict(message))return;let name=path==='/api/drivers'&&message.includes('姓名')?'name':message.includes('车牌')?'plate':message.includes('名称')?'name':message.includes('金额')?'amount':message.includes('地址')||message.includes('起点')?'start_address':message.includes('类型')?'category':null;if(name&&showFieldError(name,message))f.elements[name]?.focus();else $('error').setAttribute('tabindex','-1'),$('error').focus()}finally{$('save').disabled=false;$('save').textContent='保存'}}}
 function sectionFields(title,html){if(title==='运输路线')return `<fieldset><div class="route-section-heading"><span>运输路线</span><p id="routeHint" class="help"></p><button class="text-button" type="button" onclick="refreshAddresses()">刷新地址列表</button></div><div class="form-grid">${html}</div></fieldset>`;return `<fieldset><legend>${title}</legend><div class="form-grid">${html}</div></fieldset>`}
-function entryForm(id){if(detailId!==null)id=detailId;if(!data.cars.length){carForm();notify('先新增一台车辆，即可开始记账');return}subview=null;let now=new Date(),today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');openForm('记一笔账',sectionFields('基本信息',`<label>车辆 *<select name="car_id" required>${options()}</select></label>`+field('记账日期 *','date',today,true,'date'))+sectionFields('金额与类型','<div><label>收支方向</label><input type="hidden" name="kind" value="支出"><div class="segmented" role="group" aria-label="收支方向"><button type="button" data-kind="支出" onclick="setKind(\'支出\')">支出</button><button type="button" data-kind="收入" onclick="setKind(\'收入\')">收入</button></div></div><label>收支项目 *<select name="category" onchange="syncRoute()" required></select></label><label class="span-all">金额 *<div class="money-input"><input name="amount" type="number" required min="0.01" max="999999999" step="0.01" inputmode="decimal" placeholder="0.00"><span>元</span></div></label>')+sectionFields('运输路线',routeFields())+sectionFields('补充信息',field('往来方','party')+field('品牌','brand')+field('备注','note')),'/api/entries');if(id)$('form').elements.car_id.value=id;setKind('支出');initialForm=formState()}
+function entryForm(id){if(detailId!==null)id=detailId;if(!data.cars.length){carForm();notify('先新增一台车辆，即可开始记账');return}subview=null;let now=new Date(),today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');openForm('记一笔账',sectionFields('基本信息',`<label>车辆 *<select name="car_id" required>${options()}</select></label>`+field('记账日期 *','date',today,true,'date'))+sectionFields('金额与类型','<div><label>收支方向</label><input type="hidden" name="kind" value="支出"><div class="segmented" role="group" aria-label="收支方向"><button type="button" data-kind="支出" onclick="setKind(\'支出\')">支出</button><button type="button" data-kind="收入" onclick="setKind(\'收入\')">收入</button></div></div><label>收支项目 *<select name="category" onchange="syncRoute()" required></select></label><label class="span-all">金额 *<div class="money-input"><input name="amount" type="number" required min="0.01" max="999999999" step="0.01" inputmode="decimal" placeholder="0.00"><span>元</span></div></label>')+sectionFields('运输路线',routeFields())+sectionFields('补充信息',field('往来方','party')+field('品牌','brand')+'<label>已开票<select name="invoiced"><option value="0">否</option><option value="1">是</option></select></label>'+field('备注','note')),'/api/entries');if(id)$('form').elements.car_id.value=id;setKind('支出');initialForm=formState()}
 function setKind(kind){$('form').elements.kind.value=kind;document.querySelectorAll('[data-kind]').forEach(b=>{let selected=b.dataset.kind===kind;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',selected)});syncCategories()}
 function routeFields(){return '<div class="route-pair span-all">'+['start','end'].map((side,i)=>`<div class="address-picker"><div class="route-endpoint-heading"><label for="${side}-address">${i?'终点':'起点'}</label><button class="text-button" type="button" onclick="openRegion('${side}')">选择省 / 市 / 区县 / 乡镇</button></div><div class="route-search"><input id="${side}-address" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${side}-list" name="${side}_address" placeholder="搜索地区名称或拼音" autocomplete="off" oninput="suggest('${side}')" onfocus="suggest('${side}')" onkeydown="addressKey(event,'${side}')" onblur="hideSuggestions('${side}')"><div class="suggestions" id="${side}-list" role="listbox" hidden></div></div><label class="route-detail-label">详细地址（选填）<input name="${side}_address_detail" placeholder="如某某小区3栋2单元602室"></label></div>${i===0?'<button type="button" class="route-swap-icon" onclick="swapRoute()" title="交换起终点" aria-label="交换起终点"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4"/></svg></button>':''}`).join('')+'</div>'}
 function syncRoute(){
@@ -376,7 +432,7 @@ function renderVehicleDetail(){
   </div>
   ${isAdmin?'<button id="editVehicleProfile" class="secondary" type="button">编辑</button>':''}
  </section>`;
- document.querySelector('main').innerHTML='<p id="message" role="status"></p>'+profile+'<div class="stats detail-stats">'+[['累计收入',income],['累计支出',expense],['收支差额',income-expense]].map(([label,value])=>'<div class="stat"><span class="muted">'+label+'</span><strong>¥ '+money(value)+'</strong></div>').join('')+'</div><section><div class="toolbar"><h2>单车收支明细</h2><span class="section-note">仅显示当前车辆</span><input id="start" type="date" aria-label="开始日期" onchange="renderVehicleEntries()"><span>至</span><input id="end" type="date" aria-label="结束日期" onchange="renderVehicleEntries()"><button class="text-button" onclick="clearFilters()">清空筛选</button></div><p id="subtotal"></p><div class="scroll"><table class="vehicle-entries"><thead><tr>'+['日期','收支','项目','金额','起点 → 终点','往来方','品牌','操作'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody id="vehicleEntries"></tbody></table></div><p class="help">收支差额为已录入收入减支出，不代表会计利润。</p></section>';
+ document.querySelector('main').innerHTML='<p id="message" role="status"></p>'+profile+'<div class="stats detail-stats">'+[['累计收入',income],['累计支出',expense],['收支差额',income-expense]].map(([label,value])=>'<div class="stat"><span class="muted">'+label+'</span><strong>¥ '+money(value)+'</strong></div>').join('')+'</div><section><div class="toolbar"><h2>单车收支明细</h2><span class="section-note">仅显示当前车辆</span><input id="start" type="date" aria-label="开始日期" onchange="renderVehicleEntries()"><span>至</span><input id="end" type="date" aria-label="结束日期" onchange="renderVehicleEntries()"><button class="text-button" onclick="clearFilters()">清空筛选</button></div><p id="subtotal"></p><div class="scroll"><table class="vehicle-entries"><thead><tr>'+ledgerHeaders(false)+'</tr></thead><tbody id="vehicleEntries"></tbody></table></div><p class="help">收支差额为已录入收入减支出，不代表会计利润。</p></section>';
  $('editVehicleProfile')?.addEventListener('click',()=>carForm(car.id));
  $('start').value=from;$('end').value=to;installLedgerCalendar();installProjectHeaderFilter();installKindHeaderFilter();installRouteHeaderFilters();renderProjectFilters();renderVehicleEntries();
 }
@@ -417,10 +473,13 @@ function ledgerFilterSortValue(entry,plates){
   case 'startRoutePopover':return routeValue(entry,'start')||'无';
   case 'endRoutePopover':return routeValue(entry,'end')||'无';
   case 'partyRoutePopover':return routeValue(entry,'party')||'无';
+  case 'invoicedRoutePopover':return routeValue(entry,'invoiced');
+  case 'noteRoutePopover':return routeValue(entry,'note')||'（空白）';
  }
  return '';
 }
 let currentVehicleRows=[];
+let applyLedgerColumnLayout;
 let ledgerBatchMode=false;
 let ledgerBatchBusy=false;
 function updateLedgerBatchSelection(){
@@ -560,17 +619,21 @@ function renderVehicleEntries(keepPage=false){
  const pageRows=rows.slice((vehiclePage-1)*vehiclePageSize,vehiclePage*vehiclePageSize);
  const income=sum(rows,'收入'),expense=sum(rows,'支出');
  $('subtotal').textContent=from&&to&&from>to?'开始日期不能晚于结束日期':`当前筛选 ${rows.length} 笔 · 收入 ¥${money(income)} · 支出 ¥${money(expense)} · 差额 ¥${money(income-expense)}`;
- $('vehicleEntries').innerHTML=pageRows.map(e=>`<tr><td>${esc(e.date)}</td><td><span class="badge ${e.kind==='收入'?'income':'expense'}">${esc(e.kind)}</span></td><td>${esc(e.category)}</td><td class="amount ${e.kind==='收入'?'income':'expense'}">${e.kind==='收入'?'+':'−'}${money(e.cents)}</td><td>${routeDisplay(e.start_address,e.start_address_detail)} → ${routeDisplay(e.end_address,e.end_address_detail)}</td><td>${esc(e.party)}</td><td>${esc(e.brand)}</td><td>${isAdmin?`<button type="button" class="secondary" onclick="editLedgerEntry(${e.id})">编辑</button>`:'只读'}</td>${page==='/entries'?`<td><a class="vehicle-link" href="#/cars/${e.car_id}" title="查看车辆资料与收支明细">${esc(vehicleLabel(data.cars.find(c=>c.id===e.car_id)))}</a></td>`:''}</tr>`).join('')||`<tr><td colspan="${page==='/entries'?9:8}" class="empty">${all.length?'没有符合筛选条件的账目。 <button class="text-button" onclick="clearFilters()">清空筛选</button>':(isAdmin?'该车辆暂无收支记录。 <button onclick="entryForm()">记一笔账</button>':'该车辆暂无收支记录。')}</td></tr>`;
+ const isAllLedger=page==='/entries';
+ const table=$('vehicleEntries').closest('table');
+ const header=table.tHead.rows[0];
+ $('vehicleEntries').innerHTML=pageRows.map(e=>{
+  const vehicleCell=isAllLedger?`<td data-column="vehicle"><a class="vehicle-link" href="#/cars/${e.car_id}" title="查看车辆资料与收支明细">${esc(vehicleLabel(data.cars.find(c=>c.id===e.car_id)))}</a></td>`:'';
+  const invoiceAndNote=isAllLedger?`<td data-column="invoiced">${routeValue(e,'invoiced')}</td><td data-column="note" class="ledger-note">${esc(e.note)}</td>`:'';
+  return `<tr><td data-column="date">${esc(e.date)}</td>${vehicleCell}<td data-column="kind"><span class="badge ${e.kind==='收入'?'income':'expense'}">${esc(e.kind)}</span></td><td data-column="project">${esc(e.category)}</td><td data-column="amount" class="amount ${e.kind==='收入'?'income':'expense'}">${e.kind==='收入'?'+':'−'}${money(e.cents)}</td><td data-column="route">${routeDisplay(e.start_address,e.start_address_detail)} → ${routeDisplay(e.end_address,e.end_address_detail)}</td><td data-column="party">${esc(e.party)}</td><td data-column="brand">${esc(e.brand)}</td>${invoiceAndNote}<td data-column="actions">${isAdmin?`<button type="button" class="secondary" onclick="editLedgerEntry(${e.id})">编辑</button>`:'只读'}</td></tr>`;
+ }).join('')||`<tr><td colspan="${header.cells.length}" class="empty">${all.length?'没有符合筛选条件的账目。 <button class="text-button" onclick="clearFilters()">清空筛选</button>':(isAdmin?'该车辆暂无收支记录。 <button onclick="entryForm()">记一笔账</button>':'该车辆暂无收支记录。')}</td></tr>`;
  renderVehiclePagination(rows.length,pageCount);
  renderVehicleTotals(income,expense);
- if(page==='/entries'){
-  const table=document.querySelector('.vehicle-entries');table.classList.add('all-ledger-table');
-  const header=table.querySelector('thead tr');if(header.lastElementChild?.textContent==='车辆')header.insertBefore(header.lastElementChild,header.children[1]);
-  installLedgerVehicleFilter();
-  table.querySelectorAll('tbody tr').forEach(row=>{if(row.cells.length===9)row.insertBefore(row.lastElementChild,row.children[1])});
+ if(isAllLedger){
   renderLedgerBatchControls(header,pageRows);
  }
  renderVehicleColorMarkers(pageRows);
+ if(isAllLedger)applyLedgerColumnLayout();
  showFilterTableSort();
  refreshTables();
 }
@@ -720,7 +783,7 @@ function allVehicleProjects(){vehicleProjectSelection=vehicleProjectSelection===
 function toggleVehicleProject(input){if(vehicleProjectSelection===null)vehicleProjectSelection=new Set(vehicleProjects().map(([key])=>key));if(input.checked)vehicleProjectSelection.add(input.value);else vehicleProjectSelection.delete(input.value);if(vehicleProjectSelection.size===vehicleProjects().length)vehicleProjectSelection=null;renderProjectFilters();renderVehicleEntries()}
 
 function installProjectHeaderFilter(){
- const header=document.querySelector('.vehicle-entries th:nth-child(3)');
+ const header=document.querySelector('.vehicle-entries th[data-column="project"]');
  header.innerHTML='<button type="button" class="project-header-button" onclick="openProjectFilter(this)" aria-haspopup="dialog" aria-expanded="false" aria-controls="projectPopover">项目 ▾</button>';
  $('subtotal').insertAdjacentHTML('beforebegin','<div id="projectPopover" popover aria-label="项目筛选" role="dialog"><div class="filter-popover-head"><strong>筛选项目</strong><button type="button" class="text-button" onclick="document.getElementById(\'projectPopover\').hidePopover()" aria-label="关闭项目筛选">×</button></div><label class="help">搜索项目<input id="projectSearch" type="search" placeholder="输入项目名称或拼音"></label><div id="projectChoices" class="route-filter-choices"></div></div>');
  $('projectSearch').addEventListener('input',renderProjectFilters);
@@ -739,10 +802,8 @@ function renderVehicleTotals(income,expense){
 async function exportVehicleRows(){if(!currentVehicleRows.length){await alertDialog('当前没有可导出的收支明细，请先记账或调整筛选条件。');return}try{const car=data.cars.find(c=>c.id===detailId);const result=await service.call('export_ledger',{ids:currentVehicleRows.map(e=>e.id),filename:(detailId===null?'All-vehicles':vehicleLabel(car))+'-收支明细.xlsx'});if(!result.cancelled)notify('Excel明细已导出：'+result.path)}catch(e){notify('导出失败：'+String(e))}}
 
 function updateVehicleDateHeader(){
- const headers=document.querySelectorAll('.vehicle-entries thead th');
- const amountHeader=[...headers].find(th=>th.dataset.ledgerAmount!==undefined||th.textContent==='金额');
- if(amountHeader)amountHeader.dataset.ledgerAmount='';
- for(const [header,column,title,ascending] of [[headers[0],'date','日期',vehicleDateAscending],[amountHeader,'amount','金额',vehicleAmountAscending]]){
+ for(const [column,title,ascending] of [['date','日期',vehicleDateAscending],['amount','金额',vehicleAmountAscending]]){
+  const header=document.querySelector(`.vehicle-entries th[data-column="${column}"]`);
   if(!header)continue;
   const active=vehicleSortColumn===column;
   if(active)header.setAttribute('aria-sort',ascending?'ascending':'descending');
@@ -765,7 +826,7 @@ function toggleVehicleDateSort(){
 }
 
 function installKindHeaderFilter(){
- document.querySelector('.vehicle-entries th:nth-child(2)').innerHTML='<button type="button" class="project-header-button" onclick="openKindFilter(this)" aria-haspopup="dialog" aria-expanded="false" aria-controls="kindPopover">收支 ▾</button>';
+ document.querySelector('.vehicle-entries th[data-column="kind"]').innerHTML='<button type="button" class="project-header-button" onclick="openKindFilter(this)" aria-haspopup="dialog" aria-expanded="false" aria-controls="kindPopover">收支 ▾</button>';
  $('subtotal').insertAdjacentHTML('beforebegin','<div id="kindPopover" popover role="dialog" aria-label="收支筛选"><div class="filter-popover-head"><strong>筛选收支</strong><button class="text-button" onclick="document.getElementById(\'kindPopover\').hidePopover()" aria-label="关闭收支筛选">×</button></div><div id="kindChoices"></div></div>');
  document.querySelector('.vehicle-entries').closest('section').querySelector('.toolbar').insertAdjacentHTML('beforeend','<button class="project-header-button mobile-project-filter" onclick="openKindFilter(this)" aria-haspopup="dialog" aria-expanded="false" aria-controls="kindPopover">收支 ▾</button>');
  $('kindPopover').addEventListener('toggle',e=>document.querySelectorAll('[aria-controls="kindPopover"]').forEach(b=>b.setAttribute('aria-expanded',String(e.newState==='open'))));renderKindFilters();
@@ -807,24 +868,67 @@ function changeCalendarMonth(delta){const date=new Date(calendarYear,calendarMon
 function chooseCalendarDay(date){const input=$(calendarTarget);input.value=date;$('ledgerCalendar').hidePopover();input.setAttribute('aria-expanded','false');if(input.form){input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}))}else if(page==='/'||page==='/cars')render();else renderVehicleEntries();input.focus()}
 function calendarToday(){let d=new Date();chooseCalendarDay([d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'))}
 
-function routeValue(entry,side){return (side==='party'?entry.party:entry[side+'_address'])||''}
-function routeMatches(entry){return ['start','end','party'].every(side=>vehicleRouteSelection[side]===null||vehicleRouteSelection[side].has(routeValue(entry,side)))}
-function vehicleRouteChoices(side){return [...new Set(ledgerScope().map(e=>routeValue(e,side)))].sort((a,b)=>a.localeCompare(b,'zh-CN'))}
+function isInvoiced(entry){return Number(entry.invoiced)===1}
+function routeValue(entry,side){
+ if(side==='invoiced')return isInvoiced(entry)?'是':'否';
+ if(side==='note'||side==='party')return entry[side]||'';
+ return entry[side+'_address']||'';
+}
+function activeLedgerFilterKeys(){return page==='/entries'?allLedgerFilterKeys:singleVehicleFilterKeys}
+function routeMatches(entry){
+ return activeLedgerFilterKeys().every(side=>vehicleRouteSelection[side]===null||vehicleRouteSelection[side].has(routeValue(entry,side)));
+}
+function vehicleRouteChoices(side){
+ if(side==='invoiced')return ['是','否'];
+ return [...new Set(ledgerScope().map(e=>routeValue(e,side)))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+}
 function installRouteHeaderFilters(){
- const title=(side)=>side==='party'?'往来方':side==='start'?'起点':'终点';
- const button=(side,mobile=false)=>`<button type="button" class="project-header-button ${mobile?'mobile-project-filter':''}" onclick="openRouteFilter(this,'${side}')" aria-haspopup="dialog" aria-expanded="false" aria-controls="${side}RoutePopover">${title(side)} ▾</button>`;
- document.querySelector('.vehicle-entries th:nth-child(5)').innerHTML=button('start')+' <span aria-hidden="true">→</span> '+button('end');
- document.querySelector('.vehicle-entries th:nth-child(6)').innerHTML=button('party');
- for(const side of ['start','end','party']){
- $('subtotal').insertAdjacentHTML('beforebegin',`<div id="${side}RoutePopover" popover role="dialog" aria-label="${title(side)}筛选" class="route-filter-popover"><div class="filter-popover-head"><strong>筛选${title(side)}</strong><button class="text-button" onclick="document.getElementById('${side}RoutePopover').hidePopover()" aria-label="关闭${title(side)}筛选">×</button></div><label class="help">搜索已记录的${title(side)}<input id="${side}RouteSearch" placeholder="输入地点关键词" oninput="renderRouteFilters('${side}')"></label><div id="${side}RouteChoices" class="route-filter-choices"></div></div>`);
- document.querySelector('.vehicle-entries').closest('section').querySelector('.toolbar').insertAdjacentHTML('beforeend',button(side,true));
- $(side+'RoutePopover').addEventListener('toggle',e=>document.querySelectorAll(`[aria-controls="${side}RoutePopover"]`).forEach(b=>b.setAttribute('aria-expanded',String(e.newState==='open'))));renderRouteFilters(side);
+ const button=(side,mobile=false)=>`<button type="button" class="project-header-button ${mobile?'mobile-project-filter':''}" onclick="openRouteFilter(this,'${side}')" aria-haspopup="dialog" aria-expanded="false" aria-controls="${side}RoutePopover">${ledgerFilterTitles[side]} ▾</button>`;
+ const table=document.querySelector('.vehicle-entries');
+ const routeHeader=table.querySelector('th[data-column="route"]');
+ routeHeader.innerHTML=button('start')+' <span aria-hidden="true">→</span> '+button('end');
+ for(const side of activeLedgerFilterKeys()){
+  const title=ledgerFilterTitles[side];
+  if(side!=='start'&&side!=='end'){
+   const header=table.querySelector(`th[data-column="${side}"]`);
+   if(side==='invoiced'||side==='note')header.dataset.label=title;
+   header.innerHTML=button(side);
+  }
+  const search=side==='invoiced'?'':`<label class="help">搜索已记录的${title}<input id="${side}RouteSearch" placeholder="输入${title}关键词" oninput="renderRouteFilters('${side}')"></label>`;
+  $('subtotal').insertAdjacentHTML('beforebegin',`<div id="${side}RoutePopover" popover role="dialog" aria-label="${title}筛选" class="route-filter-popover"><div class="filter-popover-head"><strong>筛选${title}</strong><button class="text-button" onclick="document.getElementById('${side}RoutePopover').hidePopover()" aria-label="关闭${title}筛选">×</button></div>${search}<div id="${side}RouteChoices" class="route-filter-choices"></div></div>`);
+  table.closest('section').querySelector('.toolbar').insertAdjacentHTML('beforeend',button(side,true));
+  $(side+'RoutePopover').addEventListener('toggle',e=>document.querySelectorAll(`[aria-controls="${side}RoutePopover"]`).forEach(b=>b.setAttribute('aria-expanded',String(e.newState==='open'))));
+  renderRouteFilters(side);
  }
 }
-function renderRouteFilters(side){const box=$(side+'RouteChoices');if(!box)return;const selected=vehicleRouteSelection[side],all=selected===null,title=side==='party'?'往来方':side==='start'?'起点':'终点',matchText=createTextMatcher($(side+'RouteSearch').value);const choices=vehicleRouteChoices(side).filter(value=>matchText(value||'无'));box.innerHTML=`<button class="project-all ${all?'selected':''}" aria-pressed="${all}" onclick="toggleAllRoutes('${side}')">全部${title}</button>`+choices.map(value=>`<label class="project-chip"><input type="checkbox" value="${esc(value)}" ${all||selected.has(value)?'checked':''} onchange="toggleRoute('${side}',this)"><span>${esc(value)||'无'}</span></label>`).join('')+(!choices.length?'<p class="help">没有匹配地点</p>':'');installFilterSort(box);document.querySelectorAll(`[aria-controls="${side}RoutePopover"]`).forEach(b=>{b.textContent=all?title+' ▾':title+'（'+selected.size+'） ▾';b.classList.toggle('is-filtered',!all)})}
+function renderRouteFilters(side){
+ const box=$(side+'RouteChoices');
+ if(!box)return;
+ const selected=vehicleRouteSelection[side],all=selected===null,title=ledgerFilterTitles[side];
+ const blank=side==='note'?'（空白）':'无';
+ const matchText=createTextMatcher($(side+'RouteSearch')?.value||'');
+ const choices=vehicleRouteChoices(side).filter(value=>matchText(value||blank));
+ box.innerHTML=`<button class="project-all ${all?'selected':''}" aria-pressed="${all}" onclick="toggleAllRoutes('${side}')">全部${title}</button>`+
+  choices.map(value=>`<label class="project-chip"><input type="checkbox" value="${esc(value)}" ${all||selected.has(value)?'checked':''} onchange="toggleRoute('${side}',this)"><span>${esc(value||blank)}</span></label>`).join('')+
+  (!choices.length?`<p class="help">没有匹配的${title}</p>`:'');
+ installFilterSort(box);
+ document.querySelectorAll(`[aria-controls="${side}RoutePopover"]`).forEach(button=>{
+  button.textContent=all?title+' ▾':title+'（'+selected.size+'） ▾';
+  button.classList.toggle('is-filtered',!all);
+ });
+}
 function toggleAllRoutes(side){vehicleRouteSelection[side]=vehicleRouteSelection[side]===null?new Set():null;renderRouteFilters(side);renderVehicleEntries()}
-function toggleRoute(side,input){let selected=vehicleRouteSelection[side];if(selected===null)selected=new Set(vehicleRouteChoices(side));if(input.checked)selected.add(input.value);else selected.delete(input.value);vehicleRouteSelection[side]=selected.size===vehicleRouteChoices(side).length?null:selected;renderRouteFilters(side);renderVehicleEntries()}
-function openRouteFilter(button,side){const panel=$(side+'RoutePopover');if(panel.matches(':popover-open')){panel.hidePopover();return}panel.showPopover();const r=button.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.left,innerWidth-panel.offsetWidth-12))+'px';panel.style.top=Math.max(12,Math.min(r.bottom+8,innerHeight-panel.offsetHeight-12))+'px'}
+function toggleRoute(side,input){
+ const choices=vehicleRouteChoices(side);
+ const previous=vehicleRouteSelection[side];
+ const selected=new Set(previous===null?choices:choices.filter(value=>previous.has(value)));
+ if(input.checked)selected.add(input.value);
+ else selected.delete(input.value);
+ vehicleRouteSelection[side]=selected.size===choices.length?null:selected;
+ renderRouteFilters(side);
+ renderVehicleEntries();
+}
+function openRouteFilter(button,side){const panel=$(side+'RoutePopover');if(panel.matches(':popover-open')){panel.hidePopover();return}renderRouteFilters(side);panel.showPopover();const r=button.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.left,innerWidth-panel.offsetWidth-12))+'px';panel.style.top=Math.max(12,Math.min(r.bottom+8,innerHeight-panel.offsetHeight-12))+'px'}
 
 function renderVehiclePagination(total,pages){
  let panel=$('vehiclePagination');if(!panel){document.querySelector('.vehicle-entries').closest('.scroll').insertAdjacentHTML('afterend','<nav id="vehiclePagination" class="ledger-pagination" aria-label="收支明细分页"></nav>');panel=$('vehiclePagination')}
@@ -841,13 +945,15 @@ function renderAllLedger(keepPage=false){
  const title=$('ledger-section').querySelector('.toolbar h2');
  title.insertAdjacentHTML('afterend','<input id="ledgerSearch" type="search" aria-label="搜索收支明细" placeholder="搜索车牌、司机或账目">');
  $('ledgerSearch').addEventListener('input',()=>renderVehicleEntries());
- const table=$('entries').closest('table');table.classList.add('vehicle-entries');
- table.querySelector('thead tr').innerHTML=['日期','收支','项目','金额','起点 → 终点','往来方','品牌','操作','车辆'].map(t=>'<th>'+t+'</th>').join('');
+ const table=$('entries').closest('table');table.classList.add('vehicle-entries','all-ledger-table');
+ table.querySelector('thead tr').innerHTML=ledgerHeaders(true);
  $('entries').id='vehicleEntries';
  $('filter').hidden=true;
  $('start').setAttribute('onchange','renderVehicleEntries()');$('end').setAttribute('onchange','renderVehicleEntries()');
  document.querySelector('a[href="/api/export"]')?.remove();
  installLedgerCalendar();installProjectHeaderFilter();installKindHeaderFilter();installRouteHeaderFilters();renderProjectFilters();
+ installLedgerVehicleFilter();
+ applyLedgerColumnLayout=installLedgerColumnSettings(table);
  }
  $('filter').innerHTML='<option value="">全部车辆</option>'+options();$('filter').value=carId;$('start').value=from;$('end').value=to;
  const income=sum(data.entries,'收入'),expense=sum(data.entries,'支出');
@@ -858,7 +964,7 @@ function renderAllLedger(keepPage=false){
 function ledgerVehicleChoices(){if(page==='/'||page==='/cars')return data.cars;const ids=new Set(data.entries.map(e=>e.car_id));return data.cars.filter(c=>ids.has(c.id))}
 function installLedgerVehicleFilter(){
  if($('ledgerVehiclePopover'))return;
- document.querySelector(page==='/entries'?'.all-ledger-table th:nth-child(2)':'table:has(#cars) th:first-child').innerHTML='<button class="project-header-button" onclick="openLedgerVehicleFilter(this)" aria-haspopup="dialog" aria-expanded="false" aria-controls="ledgerVehiclePopover">车辆 ▾</button>';
+ document.querySelector(page==='/entries'?'.all-ledger-table th[data-column="vehicle"]':'table:has(#cars) th:first-child').innerHTML='<button class="project-header-button" onclick="openLedgerVehicleFilter(this)" aria-haspopup="dialog" aria-expanded="false" aria-controls="ledgerVehiclePopover">车辆 ▾</button>';
  (page==='/entries'?$('subtotal'):$('vehicle-list')).insertAdjacentHTML(page==='/entries'?'beforebegin':'beforeend','<div id="ledgerVehiclePopover" class="route-filter-popover" popover role="dialog" aria-label="车辆筛选"><div class="filter-popover-head"><strong>筛选车辆</strong><button class="text-button" onclick="document.getElementById(\'ledgerVehiclePopover\').hidePopover()" aria-label="关闭车辆筛选">×</button></div><label class="help">搜索车牌<input id="ledgerVehicleSearch" placeholder="输入车牌关键词" oninput="renderLedgerVehicleFilter()"></label><div id="ledgerVehicleChoices" class="route-filter-choices"></div></div>');
  document.querySelector(page==='/entries'?'#ledger-section .toolbar':'#vehicle-list .toolbar').insertAdjacentHTML('beforeend','<button class="project-header-button mobile-project-filter" onclick="openLedgerVehicleFilter(this)" aria-haspopup="dialog" aria-expanded="false" aria-controls="ledgerVehiclePopover">车辆 ▾</button>');
  $('ledgerVehiclePopover').addEventListener('toggle',e=>document.querySelectorAll('[aria-controls="ledgerVehiclePopover"]').forEach(b=>b.setAttribute('aria-expanded',String(e.newState==='open'))));renderLedgerVehicleFilter();
@@ -938,7 +1044,7 @@ async function deleteEditedRecord(){
  }catch(error){$('error').textContent=error.message||'删除失败，请重试';}
  finally{save.disabled=false;button.disabled=false;button.textContent='删除';}
 }
-function editLedgerEntry(id){const entry=data.entries.find(e=>e.id===id);if(!entry)return;entryForm(entry.car_id);deletionContext={resource:'entries',id:entry.id,message:`确定删除这笔收支记录？\n${vehicleLabel(data.cars.find(car=>car.id===entry.car_id))} · ${entry.date} · ${entry.kind} · ${entry.category} · ¥${money(entry.cents)}\n确认后删除此记录。`};$('deleteRecord').hidden=false;$('title').textContent='编辑收支记录';const f=$('form').elements;$('fields').insertAdjacentHTML('beforeend',`<input type="hidden" name="id" value="${entry.id}">`);f.car_id.value=entry.car_id;f.date.value=entry.date;setKind(entry.kind);if(![...f.category.options].some(o=>o.value===entry.category)){const option=document.createElement('option');option.value=entry.category;option.textContent=entry.category+'（历史项目）';f.category.append(option)}f.category.value=entry.category;f.amount.value=(entry.cents/100).toFixed(2);f.party.value=entry.party||'';f.brand.value=entry.brand||'';f.note.value=entry.note||'';for(const side of ['start','end']){const addressId=entry[side+'_address_id'];let address=data.addresses.find(a=>a.id===addressId);f[side+'_address'].value=address?addressLabel(address):'';f[side+'_address_detail'].value=entry[side+'_address_detail']||''}syncRoute();initialForm=formState()}
+function editLedgerEntry(id){const entry=data.entries.find(e=>e.id===id);if(!entry)return;entryForm(entry.car_id);deletionContext={resource:'entries',id:entry.id,message:`确定删除这笔收支记录？\n${vehicleLabel(data.cars.find(car=>car.id===entry.car_id))} · ${entry.date} · ${entry.kind} · ${entry.category} · ¥${money(entry.cents)}\n确认后删除此记录。`};$('deleteRecord').hidden=false;$('title').textContent='编辑收支记录';const f=$('form').elements;$('fields').insertAdjacentHTML('beforeend',`<input type="hidden" name="id" value="${entry.id}">`);f.car_id.value=entry.car_id;f.date.value=entry.date;setKind(entry.kind);if(![...f.category.options].some(o=>o.value===entry.category)){const option=document.createElement('option');option.value=entry.category;option.textContent=entry.category+'（历史项目）';f.category.append(option)}f.category.value=entry.category;f.amount.value=(entry.cents/100).toFixed(2);f.party.value=entry.party||'';f.brand.value=entry.brand||'';f.invoiced.value=isInvoiced(entry)?'1':'0';f.note.value=entry.note||'';for(const side of ['start','end']){const addressId=entry[side+'_address_id'];let address=data.addresses.find(a=>a.id===addressId);f[side+'_address'].value=address?addressLabel(address):'';f[side+'_address_detail'].value=entry[side+'_address_detail']||''}syncRoute();initialForm=formState()}
 let storageBusy=false,refreshLanSettings,lanTimer;
 function closeSiteSettings(){if(!storageBusy)$('settingsModal').close()}
 function closeAccount(){const modal=$('accountModal');if(modal.open)modal.close()}
@@ -968,7 +1074,7 @@ async function openSiteSettings(){
 function setStorageBusy(busy){storageBusy=busy;$('downloadBackup').disabled=busy;$('restoreBackup').disabled=busy}
 async function downloadLedgerBackup(){await nativeStorage('backup_ledger')}
 async function restoreLedgerBackup(){await nativeStorage('restore_ledger')}
-async function nativeStorage(command){if(storageBusy)return;setStorageBusy(true);try{const result=await service.call(command);$('settingsMessage').textContent=result.cancelled?'已取消':('操作成功：'+result.path+(result.safety_backup?' · 原账本备份：'+result.safety_backup:''));if(!result.cancelled&&command==='restore_ledger'){vehicleProjectSelection=null;vehicleKindSelection=null;ledgerVehicleSelection=null;vehicleDriverSelection=null;for(const side of ['start','end','party'])vehicleRouteSelection[side]=null;await load()}}catch(e){$('settingsMessage').textContent=String(e)}finally{setStorageBusy(false)}}
+async function nativeStorage(command){if(storageBusy)return;setStorageBusy(true);try{const result=await service.call(command);$('settingsMessage').textContent=result.cancelled?'已取消':('操作成功：'+result.path+(result.safety_backup?' · 原账本备份：'+result.safety_backup:''));if(!result.cancelled&&command==='restore_ledger'){vehicleProjectSelection=null;vehicleKindSelection=null;ledgerVehicleSelection=null;vehicleDriverSelection=null;clearLedgerColumnFilters();await load()}}catch(e){$('settingsMessage').textContent=String(e)}finally{setStorageBusy(false)}}
 $('settingsModal').addEventListener('cancel',e=>{if(storageBusy)e.preventDefault()});
 $('settingsModal').addEventListener('close',()=>{
  clearInterval(lanTimer);

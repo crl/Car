@@ -282,6 +282,10 @@ async fn browser_data_omits_hidden_vehicle_fields_and_preserves_legacy_labels() 
     let connection = rusqlite::Connection::open(&service.state.path).unwrap();
     connection.execute("INSERT INTO cars(name,vin,note) VALUES('Legacy vehicle','secret-old-vin','legacy note')", []).unwrap();
     connection.execute("INSERT INTO cars(name,vin,plate,note,color) VALUES('Unused name','secret-vin','京A67890','note','blue')", []).unwrap();
+    connection.execute(
+        "INSERT INTO entries(car_id,date,kind,category,cents,invoiced,note) VALUES(2,'2026-11-17','支出','油费',100,1,'由3笔合并')",
+        [],
+    ).unwrap();
     let guest = endpoint(false);
     let response = call(
         &service,
@@ -290,9 +294,11 @@ async fn browser_data_omits_hidden_vehicle_fields_and_preserves_legacy_labels() 
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let cars = read_json(response).await["cars"].clone();
+    let data = read_json(response).await;
+    assert_eq!(data["entries"][0]["invoiced"], 1);
+    assert_eq!(data["entries"][0]["note"], "由3笔合并");
     assert_eq!(
-        cars,
+        data["cars"],
         json!([
             {"id":2,"plate":"京A67890","note":"note","color":"blue"},
             {"id":1,"plate":null,"name":"Legacy vehicle","note":"legacy note","color":""}

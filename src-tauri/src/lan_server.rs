@@ -557,6 +557,7 @@ fn browser_data(mut data: Value) -> Value {
                 "category",
                 "cents",
                 "party",
+                "invoiced",
                 "note",
                 "start_address",
                 "end_address",

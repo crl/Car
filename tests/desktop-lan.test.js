@@ -1,3 +1,4 @@
+import { installLedgerColumnSettings, ledgerHeaders } from '../ledger-columns.js';
 import { sortFilterOptions, compareFilterLabels } from '../filter-option-sort.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -84,6 +85,8 @@ async function start(url,{native=false,authenticated=false}={}){
  w.createUpdater=()=>({checkNow:async()=>{},dispose(){}});
  w.createTextMatcher=createTextMatcher;
  w.sortFilterOptions=sortFilterOptions;
+ w.ledgerHeaders=ledgerHeaders;
+ w.installLedgerColumnSettings=installLedgerColumnSettings;
  w.compareFilterLabels=compareFilterLabels;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};
  w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'))};

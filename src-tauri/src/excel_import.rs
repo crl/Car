@@ -106,6 +106,8 @@ pub struct ImportOptions {
     sources: Option<Vec<SheetProject>>,
     date: String,
     #[serde(default)]
+    invoiced: bool,
+    #[serde(default)]
     party: String,
     kind: String,
     #[serde(default)]
@@ -657,6 +659,7 @@ impl ImportRegistry {
             mut sheets,
             sources,
             date,
+            invoiced,
             party,
             kind,
             category,
@@ -818,7 +821,7 @@ impl ImportRegistry {
             .collect();
         let preview = json!({
             "sheets":summaries,"sheet":(sheets.len() == 1).then(|| &sheets[0].name),
-            "date":date,"party":party,"kind":kind,"category":category,
+            "date":date,"invoiced":invoiced,"party":party,"kind":kind,"category":category,
             "details":sheets.iter().map(|sheet| sheet.details).sum::<usize>(),
             "duplicates":sheets.iter().map(|sheet| sheet.duplicates).sum::<usize>(),
             "errors":batch.errors,"warnings":batch.warnings,"entries":entries,
@@ -858,7 +861,7 @@ impl ImportRegistry {
                     "entries",
                     json!({
                         "car_id": car, "date": date, "party": group.party.as_deref().unwrap_or(party), "kind": kind,
-                        "brand": group.brand,
+                        "brand": group.brand, "invoiced": invoiced,
                         "category": sheet.category,
                         "note": group.merge_note(),
                         "amount": format!("{}.{:02}", group.cents / 100, group.cents % 100),
@@ -913,6 +916,7 @@ mod tests {
             sheets: Vec::new(),
             sources: None,
             date: "2026-11-24".into(),
+            invoiced: false,
             party: "华通".into(),
             kind: "收入".into(),
             category: "运费".into(),

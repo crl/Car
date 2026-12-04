@@ -222,6 +222,7 @@ export async function openExcelImport({ service, esc, money, notify, load, bindC
           <p class="help" data-no-sheets hidden>没有匹配的子表</p>
         </fieldset>
         <label>记账日期<input id="excelImportDate" name="date" required></label>
+        <label class="import-invoiced"><input type="checkbox" name="invoiced">已开票</label>
         ${requiresParty ? '<label>往来方<input name="party" placeholder="如：华通" required></label>' : ''}
         <div class="import-accounting">
           <fieldset class="import-direction">
@@ -304,7 +305,7 @@ export async function openExcelImport({ service, esc, money, notify, load, bindC
     if (!form.reportValidity()) return;
     const fields = new FormData(form);
     const selected = fields.getAll('sheets');
-    const options = {date: fields.get('date'), party: fields.get('party') || '', kind};
+    const options = {date: fields.get('date'), party: fields.get('party') || '', kind, invoiced: fields.has('invoiced')};
     if (sources) {
       options.sources = selected.map(index => {
         const {sheet, category} = sources[Number(index)];
@@ -356,7 +357,7 @@ export async function openExcelImport({ service, esc, money, notify, load, bindC
         projectTotals.set(sheet.category, totals);
       }
       previewNode.innerHTML = `
-        <p>${esc(result.date)} · ${result.party ? esc(result.party) + ' · ' : ''}${esc(result.kind)} / ${esc(result.category)}</p>
+        <p>${esc(result.date)} · ${result.party ? esc(result.party) + ' · ' : ''}${esc(result.kind)} / ${esc(result.category)} · 已开票：${result.invoiced ? '是' : '否'}</p>
         <p>明细 ${result.details} 条 · 明细金额合计 ¥${money(result.source_total)}</p>
         <p>当前可入账 ${entries.length} 笔 · ¥${money(result.total)}
           ${result.duplicates ? ` · 重复跳过 ${result.duplicates} 条（¥${money(result.duplicate_total)}）` : ''}</p>

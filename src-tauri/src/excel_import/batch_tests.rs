@@ -86,7 +86,10 @@ fn payroll_adds_only_service_fees_after_a_salary_import() {
             {"sheet":"外包","category":"外包服务费","enabled":false}
         ])
     );
-    let both = || payroll_selection(&[("工资", "司机工资"), ("外包", "外包服务费")]);
+    let both = || ImportOptions {
+        invoiced: true,
+        ..payroll_selection(&[("工资", "司机工资"), ("外包", "外包服务费")])
+    };
     let salary_only = ledger
         .import_excel(&path, payroll_selection(&[("工资", "司机工资")]), None)
         .unwrap();
@@ -108,6 +111,11 @@ fn payroll_adds_only_service_fees_after_a_salary_import() {
         .import_excel(&path, payroll_selection(&[("外包", "司机工资")]), None)
         .is_err());
     ledger.import_excel(&path, both(), Some(preview)).unwrap();
+    let data = ledger.data().unwrap();
+    let entries = data["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().any(|row| row["category"] == "司机工资" && row["invoiced"] == 0));
+    assert!(entries.iter().any(|row| row["category"] == "外包服务费" && row["invoiced"] == 1));
     let again = ledger.import_excel(&path, both(), None).unwrap();
     assert_eq!(again["duplicates"], 4);
     assert_eq!(again["entries"], json!([]));
@@ -116,6 +124,48 @@ fn payroll_adds_only_service_fees_after_a_salary_import() {
         .as_array()
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn invoice_selection_applies_to_new_entries_across_payroll_sheets() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
+    let path = dir.path().join("当月_司机工资.xlsx");
+    for name in ["司机工资", "外包服务费"] {
+        ledger.save("categories", json!({"kind":"支出","name":name})).unwrap();
+    }
+    payroll_fixture(true, "1.005").save(&path).unwrap();
+
+    let mut options = json!({
+        "sources": [{"sheet":"工资","category":"司机工资"},{"sheet":"外包","category":"外包服务费"}],
+        "date":"2026-10-31", "kind":"支出"
+    });
+    let import = |options: &Value, expected| {
+        ledger.import_excel(&path, serde_json::from_value(options.clone()).unwrap(), expected)
+    };
+    let unchecked = import(&options, None).unwrap();
+    assert_eq!(unchecked["invoiced"], false);
+    options["invoiced"] = json!(true);
+    assert!(import(&options, Some(unchecked)).unwrap_err().contains("重新预览"));
+    assert_eq!(ledger.data().unwrap()["entries"], json!([]));
+
+    let checked = import(&options, None).unwrap();
+    assert_eq!(checked["invoiced"], true);
+    assert_eq!(import(&options, Some(checked)).unwrap()["count"], 2);
+    let booked = ledger.data().unwrap()["entries"].clone();
+    let rows = booked.as_array().unwrap();
+    for category in ["司机工资", "外包服务费"] {
+        let row = rows.iter().find(|row| row["category"] == category).unwrap();
+        assert_eq!(row["invoiced"], 1);
+        assert_eq!(row["note"], "由2笔合并");
+    }
+
+    options["invoiced"] = json!(false);
+    let repeated = import(&options, None).unwrap();
+    assert_eq!(repeated["errors"], json!([]));
+    assert_eq!(repeated["duplicates"], 4);
+    assert_eq!(repeated["entries"], json!([]));
+    assert_eq!(ledger.data().unwrap()["entries"], booked);
 }
 
 #[test]
@@ -347,7 +397,7 @@ fn salary_matches_sheets_groups_per_plate_and_tracks_each_imported_sheet() {
         .as_array()
         .unwrap()
         .iter()
-        .all(|entry| entry["party"] == ""));
+        .all(|entry| entry["party"] == "" && entry["invoiced"] == 0));
     assert_eq!(repeated["entries"], json!([]));
     assert_eq!(repeated["duplicates"], 3);
     salary_workbook("102").save(&path).unwrap();
