@@ -89,6 +89,158 @@ function filterByText(items, query) {
   return matches;
 }
 
+function installImportProjectPicker(form, projects, defaultCategory) {
+  const field = form.querySelector('.import-project-field');
+  const select = field.querySelector('select');
+  const trigger = field.querySelector('.import-project-trigger');
+  const value = trigger.querySelector('.import-project-value');
+  const panel = field.querySelector('.import-project-popover');
+  const search = panel.querySelector('input');
+  const list = panel.querySelector('[role=listbox]');
+  const empty = panel.querySelector('.import-project-empty');
+  const modalBody = form.closest('.modal-body');
+  const placeholder = projects.length ? '请选择收支项目' : '请先到收支类型添加项目';
+  select.add(new Option(placeholder, ''));
+  const options = projects.map(({ name }, index) => {
+    select.add(new Option(name, name));
+    const option = document.createElement('div');
+    option.className = 'import-project-option';
+    option.id = 'import-project-option-' + index;
+    option.setAttribute('role', 'option');
+    option.textContent = name;
+    option.title = name;
+    list.append(option);
+    return option;
+  });
+  select.value = projects.some(project => project.name === defaultCategory) ? defaultCategory : '';
+  trigger.disabled = !projects.length;
+  let visible = options;
+  let active = null;
+
+  function syncSelection() {
+    value.textContent = select.value || placeholder;
+    trigger.title = value.textContent;
+    trigger.classList.toggle('is-placeholder', !select.value);
+    for (const option of options) option.setAttribute('aria-selected', String(option.textContent === select.value));
+  }
+
+  function highlight(option) {
+    active?.classList.remove('is-active');
+    active = option;
+    if (active) {
+      active.classList.add('is-active');
+      search.setAttribute('aria-activedescendant', active.id);
+      active.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    } else {
+      search.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function place() {
+    const rect = trigger.getBoundingClientRect();
+    const margin = 10, gap = 5;
+    const width = Math.min(rect.width, innerWidth - 2 * margin);
+    const below = innerHeight - rect.bottom - gap - margin;
+    const above = rect.top - gap - margin;
+    panel.style.width = width + 'px';
+    panel.style.left = Math.max(margin, Math.min(rect.left, innerWidth - width - margin)) + 'px';
+    panel.style.maxHeight = '320px';
+    const openBelow = panel.offsetHeight <= below || below >= above;
+    panel.style.maxHeight = Math.max(0, Math.min(320, openBelow ? below : above)) + 'px';
+    panel.style.top = (openBelow ? rect.bottom + gap : Math.max(margin, rect.top - gap - panel.offsetHeight)) + 'px';
+  }
+
+  function filter() {
+    const matches = createTextMatcher(search.value);
+    visible = options.filter(option => {
+      option.hidden = !matches(option.textContent);
+      return !option.hidden;
+    });
+    empty.hidden = !!visible.length;
+    place();
+    highlight(visible.find(option => option.textContent === select.value) || visible[0]);
+  }
+
+  function setExpanded(expanded) {
+    trigger.setAttribute('aria-expanded', String(expanded));
+    search.setAttribute('aria-expanded', String(expanded));
+    if (!expanded) {
+      window.removeEventListener('resize', place);
+      modalBody.removeEventListener('scroll', place);
+    }
+  }
+
+  function close(restoreFocus = false) {
+    if (!panel.matches(':popover-open')) return;
+    panel.hidePopover();
+    setExpanded(false);
+    if (restoreFocus) trigger.focus({ preventScroll: true });
+  }
+
+  function open() {
+    search.value = '';
+    panel.showPopover();
+    setExpanded(true);
+    filter();
+    search.focus({ preventScroll: true });
+    window.addEventListener('resize', place);
+    modalBody.addEventListener('scroll', place);
+  }
+
+  function choose(option) {
+    if (!option) return;
+    if (select.value !== option.textContent) {
+      select.value = option.textContent;
+      select.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    close(true);
+  }
+
+  trigger.onclick = event => {
+    event.preventDefault();
+    if (panel.matches(':popover-open')) close(true);
+    else open();
+  };
+  trigger.onkeydown = event => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      open();
+    }
+  };
+  search.oninput = event => {
+    event.stopPropagation();
+    filter();
+  };
+  search.onkeydown = event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      choose(active);
+    } else if (visible.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      const next = visible.indexOf(active) + (event.key === 'ArrowDown' ? 1 : -1);
+      highlight(visible[Math.max(0, Math.min(visible.length - 1, next))]);
+    }
+  };
+  list.onmousedown = event => {
+    if (event.target.closest('[role=option]')) event.preventDefault();
+  };
+  list.onclick = event => choose(event.target.closest('[role=option]'));
+  panel.addEventListener('focusout', event => {
+    if (event.relatedTarget && !field.contains(event.relatedTarget)) close();
+  });
+  panel.addEventListener('beforetoggle', event => {
+    if (event.newState === 'closed') setExpanded(false);
+  });
+  select.oninput = select.onchange = syncSelection;
+  syncSelection();
+  return close;
+}
+
 function installImportProblems(dialog, trigger, esc) {
   const panel = dialog.querySelector('#importProblems');
   const header = panel.querySelector('.import-problems-head');
@@ -234,7 +386,22 @@ export async function openExcelImport({ service, esc, money, notify, load, bindC
               }).join('')}
             </div>
           </fieldset>
-          ${sources ? '' : '<label>收支项目<select name="category" required></select></label>'}
+          ${sources ? '' : `<div class="import-project-field">
+            <label id="importProjectLabel" for="importProjectTrigger">收支项目</label>
+            <select name="category" hidden></select>
+            <button type="button" id="importProjectTrigger" class="import-project-trigger"
+                    popovertarget="importProjectPopover" aria-haspopup="dialog" aria-expanded="false"
+                    aria-labelledby="importProjectLabel importProjectValue">
+              <span class="import-project-value" id="importProjectValue"></span><i class="import-project-chevron" aria-hidden="true"></i>
+            </button>
+            <div id="importProjectPopover" class="import-project-popover" popover role="dialog" aria-labelledby="importProjectLabel">
+              <div class="import-project-search"><input type="search" role="combobox" aria-label="搜索收支项目"
+                aria-autocomplete="list" aria-expanded="false" aria-controls="importProjectOptions"
+                placeholder="搜索项目名称或拼音" autocomplete="off"></div>
+              <div id="importProjectOptions" class="import-project-list" role="listbox" aria-label="收支项目"></div>
+              <p class="import-project-empty" role="status" hidden>没有匹配的收支项目</p>
+            </div>
+          </div>`}
         </div>
       </form>
       <div data-preview></div>
@@ -274,11 +441,7 @@ export async function openExcelImport({ service, esc, money, notify, load, bindC
   const close = dialog.querySelector('[data-close]');
   const projects = categories.filter(category => category.active && category.kind === kind);
   const select = form.elements.category;
-  const placeholder = projects.length ? '请选择收支项目' : '请先到收支类型添加项目';
-  if (select) {
-    select.replaceChildren(new Option(placeholder, ''), ...projects.map(category => new Option(category.name, category.name)));
-    select.value = projects.some(category => category.name === defaultCategory) ? defaultCategory : '';
-  }
+  const closeProjectPicker = select && installImportProjectPicker(form, projects, defaultCategory);
   let busy = false;
   let preview = null;
 
@@ -300,9 +463,15 @@ export async function openExcelImport({ service, esc, money, notify, load, bindC
 
   async function run(commit) {
     if (busy || (commit && !preview)) return;
+    closeProjectPicker?.();
     const expected = commit ? preview : null;
     invalidate();
     if (!form.reportValidity()) return;
+    if (select && !select.value) {
+      errorNode.textContent = select.options[0].textContent;
+      form.querySelector('.import-project-trigger').focus();
+      return;
+    }
     const fields = new FormData(form);
     const selected = fields.getAll('sheets');
     const options = {date: fields.get('date'), party: fields.get('party') || '', kind, invoiced: fields.has('invoiced')};
@@ -415,6 +584,7 @@ export async function openExcelImport({ service, esc, money, notify, load, bindC
   close.onclick = () => dialog.close();
   dialog.addEventListener('cancel', event => { if (problems.close(true) || busy) event.preventDefault(); });
   dialog.addEventListener('close', () => {
+    closeProjectPicker?.();
     problems.close();
     const calendar = dialog.querySelector('#ledgerCalendar');
     if (calendar) {

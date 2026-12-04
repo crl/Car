@@ -203,6 +203,57 @@ main section:has(>table)>#subtotal,main section:has(>.scroll>table)>:is(#subtota
 .import-direction legend{margin:0;padding:0;color:inherit;font-size:13px;font-weight:550}
 .import-direction button:disabled{opacity:1;cursor:default;box-shadow:none}
 .import-direction button.selected:disabled{color:#7b67aa;box-shadow:0 1px 5px #1f345018}
+.import-project-field{display:grid;align-content:start;gap:7px;min-width:0}
+.import-project-trigger{
+ display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0;min-height:42px;
+ padding:8px 14px;border:1px solid #d9cce9;border-radius:10px;background:#fff;color:var(--ink);font-size:14px;text-align:left;
+}
+.import-project-trigger:not(:disabled):hover{border-color:#b69cdb;background:#fcfaff}
+.import-project-trigger[aria-expanded=true],.import-project-trigger:focus-visible{
+ border-color:var(--primary);outline:2px solid #e4d9fa;outline-offset:1px;box-shadow:none;
+}
+.import-project-value{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.import-project-trigger.is-placeholder .import-project-value{color:var(--muted);font-weight:400}
+.import-project-chevron{
+ flex:none;width:8px;height:8px;margin:-4px 2px 0 0;border:solid #8061b1;border-width:0 1.5px 1.5px 0;
+ transform:rotate(45deg);
+}
+.import-project-trigger[aria-expanded=true] .import-project-chevron{margin-top:4px;transform:rotate(225deg)}
+.import-project-popover{
+ position:fixed;inset:auto;margin:0;padding:6px;max-width:calc(100vw - 16px);max-height:min(360px,70dvh);
+ overflow:hidden;border:1px solid #d9cce9;border-radius:12px;background:#fff;color:var(--ink);
+ box-shadow:0 10px 30px #49315f26,0 2px 6px #49315f12;
+}
+.import-project-popover:popover-open{display:flex;flex-direction:column}
+.import-project-popover::backdrop{background:transparent}
+.import-project-search{position:relative;display:block;flex:none;min-width:0;margin:0 0 5px}
+.import-project-search input[type=search]{
+ width:100%;min-width:0;min-height:36px;margin:0;padding:6px 10px 6px 34px;border-color:var(--line);
+ border-radius:7px;background:var(--surface);font-size:13px;font-weight:400;
+}
+.import-project-search input::placeholder{color:var(--muted)}
+.import-project-search input:focus{border-color:#b69cdb;background:#fff;outline:2px solid #ebe2f8;outline-offset:0}
+.import-project-search::before,.import-project-search::after{content:"";position:absolute;top:50%;z-index:1;pointer-events:none}
+.import-project-search::before{left:12px;width:9px;height:9px;margin-top:-6px;border:1.5px solid var(--muted);border-radius:50%}
+.import-project-search::after{left:21px;width:6px;height:1.5px;margin-top:3px;border-radius:1px;background:var(--muted);transform:rotate(45deg);transform-origin:left center}
+.import-project-list{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scroll-padding:2px}
+.import-project-option{
+ position:relative;display:block;width:100%;min-width:0;min-height:36px;margin:0;padding:8px 34px 8px 11px;
+ overflow:hidden;border:0;border-radius:7px;background:#fff;color:var(--ink);text-align:left;white-space:nowrap;
+ text-overflow:ellipsis;font-size:14px;font-weight:400;line-height:20px;cursor:pointer;
+}
+.import-project-option:hover{background:#f7f3fc;box-shadow:none}
+.import-project-option[aria-selected=true]{background:var(--primary-soft);color:#5d3c9c;font-weight:600}
+.import-project-option[aria-selected=true]::after{
+ content:"";position:absolute;top:50%;right:14px;width:6px;height:10px;margin-top:-6px;
+ border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);
+}
+.import-project-option.is-active,.import-project-option:focus-visible{
+ background:#f5f0fc;outline:1px solid #b69cdb;outline-offset:-1px;
+}
+.import-project-option[aria-selected=true].is-active{background:var(--primary-soft)}
+.import-project-empty{margin:0;padding:12px 10px;color:var(--muted);font-size:13px;text-align:center;overflow-wrap:anywhere}
+@media(pointer:coarse){.import-project-trigger,.import-project-option{min-height:44px}}
 .account-footer{margin-top:12px;padding-top:12px;border-top:1px solid #ded1f1}
 .account-trigger{display:flex;justify-content:flex-start;align-items:center;gap:10px;width:100%;padding:6px 0;text-align:left;background:transparent;color:#45375a;border:0}
 .account-trigger:hover{color:var(--blue)}

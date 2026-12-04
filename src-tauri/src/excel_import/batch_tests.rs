@@ -1342,3 +1342,164 @@ fn duplicate_city_addresses_merge_atomically_without_rewriting_route_labels() {
     assert_eq!(preview["entries"][0]["start"],"莆田市");
     assert_eq!(preview["entries"][0]["end"],"金华市");
 }
+
+fn etc_workbook(rows: &[[&str; 6]]) -> Workbook {
+    let mut book = Workbook::new();
+    let sheet = book.add_worksheet().set_name("ETC明细").unwrap();
+    sheet
+        .write_row(0, 0, ["品牌", "客户名称", "ETC", "目的地", "车牌号", "装车地"])
+        .unwrap();
+    for (index, row) in rows.iter().enumerate() {
+        sheet.write_row(index as u32 + 1, 0, *row).unwrap();
+    }
+    book
+}
+
+fn etc_options() -> ImportOptions {
+    ImportOptions {
+        party: String::new(),
+        invoiced: true,
+        ..options(&["ETC明细"], "支出", "ETC费用")
+    }
+}
+
+#[test]
+fn etc_groups_valid_charges_by_car_route_customer_and_brand() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
+    let path = dir.path().join("公司_2026.10_ETC费用.xlsx");
+    ledger.save("addresses", json!({"name":"南京","aliases":["金陵"]})).unwrap();
+    let mut book = etc_workbook(&[
+        ["甲", "客户一", "15.45", "上海", "沪A12345", "南京"],
+        ["甲", "客户一", "0.55", "上海", "沪a12345", "金陵"],
+        ["乙", "客户一", "5.60", "上海", "沪A12345", "南京"],
+        ["甲", "客户二", "3.45", "上海", "沪A12345", "南京"],
+        ["", "客户一", "7.00", "上海", "沪A12345", "南京"],
+        ["甲", "客户一", "1.00", "苏州", "沪A12345", "南京"],
+        ["甲", "客户一", "0.50", "上海", "沪B12345", "南京"],
+        ["", "", "", "", "沪C00000", ""],
+        ["", "", "0", "", "沪C00000", ""],
+    ]);
+    book.worksheet_from_name("ETC明细").unwrap().write_number(1, 2, 15.45).unwrap();
+    book.add_worksheet().set_name("汇总").unwrap()
+        .write_row(0, 0, ["车牌号", "ETC"]).unwrap();
+    book.save(&path).unwrap();
+
+    let info = ledger.excel_import_info(&path).unwrap();
+    assert_eq!(info["sheets"], json!(["ETC明细"]));
+    assert_eq!(info["kind"], "支出");
+    assert_eq!(info["default_category"], "ETC费用");
+    assert_eq!(info["requires_party"], false);
+    let preview = ledger.import_excel(&path, etc_options(), None).unwrap();
+    assert_eq!(preview["errors"], json!([]));
+    assert_eq!(preview["warnings"], json!([]));
+    assert_eq!(preview["details"], 7);
+    assert_eq!(preview["source_total"], 3355);
+    assert_eq!(preview["total"], 3355);
+    assert_eq!(preview["new_plates"], json!(["沪A12345", "沪B12345"]));
+    let entries = preview["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 6);
+    let merged = entries.iter().find(|e| e["sources"] == 2).unwrap();
+    assert_eq!(merged["cents"], 1600);
+    assert_eq!(merged["start"], "南京");
+    assert_eq!(merged["end"], "上海");
+    assert_eq!(merged["brand"], "甲");
+    assert_eq!(merged["party"], "客户一");
+    assert_eq!(merged["note"], "由2笔合并");
+
+    let result = ledger.import_excel(&path, etc_options(), Some(preview)).unwrap();
+    assert_eq!(result["count"], 6);
+    let data = ledger.data().unwrap();
+    let saved = data["entries"].as_array().unwrap();
+    assert!(saved.iter().all(|e| e["kind"] == "支出" && e["category"] == "ETC费用"
+        && e["invoiced"] == 1 && e["date"] == "2026-11-24"));
+    assert!(saved.iter().any(|e| e["brand"] == "甲" && e["party"] == "客户二" && e["cents"] == 345));
+    assert!(saved.iter().any(|e| e["brand"] == "" && e["cents"] == 700));
+    assert!(saved.iter().any(|e| e["start_address"] == "南京" && e["cents"] == 1600));
+    let repeat = ledger.import_excel(&path, etc_options(), None).unwrap();
+    assert_eq!(repeat["entries"], json!([]));
+    assert_eq!(repeat["duplicates"], 7);
+    assert_eq!(repeat["duplicate_total"], 3355);
+}
+
+#[test]
+fn etc_invalid_amounts_and_incomplete_positive_charges_block_all_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
+    let path = dir.path().join("当月_ETC费用.xlsx");
+    etc_workbook(&[
+        ["", "客户", "100", "上海", "沪A12345", "南京"],
+        ["", "客户", "待确认", "上海", "沪A12345", "南京"],
+        ["", "客户", "1.005", "上海", "沪A12345", "南京"],
+        ["", "客户", "-5", "上海", "沪A12345", "南京"],
+        ["", "", "1", "上海", "沪A12345", "南京"],
+        ["", "客户", "1", "上海", "", "南京"],
+        ["", "客户", "1", "", "沪A12345", "南京"],
+        ["", "客户", "1", "上海", "沪A12345", ""],
+    ]).save(&path).unwrap();
+    let preview = ledger.import_excel(&path, etc_options(), None).unwrap();
+    let errors = preview["errors"].as_array().unwrap();
+    for row in 3..=9 {
+        assert!(errors.iter().any(|e| {
+            let message = e.as_str().unwrap();
+            message.contains("ETC明细") && message.contains(&format!("第 {row} 行"))
+        }), "missing row {row} in {errors:?}");
+    }
+    assert!(ledger.import_excel(&path, etc_options(), Some(preview)).is_err());
+    let data = ledger.data().unwrap();
+    for table in ["entries", "cars", "addresses"] {
+        assert_eq!(data[table], json!([]));
+    }
+}
+
+#[test]
+fn etc_rechecks_changed_sheets_before_commit_and_after_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
+    let path = dir.path().join("当月_ETC费用.xlsx");
+    let write = |customer| {
+        etc_workbook(&[["品牌", customer, "12.34", "上海", "沪A12345", "南京"]])
+            .save(&path).unwrap();
+    };
+    write("客户一");
+    let first = ledger.import_excel(&path, etc_options(), None).unwrap();
+    write("客户二");
+    assert!(ledger.import_excel(&path, etc_options(), Some(first)).is_err());
+    assert_eq!(ledger.data().unwrap()["entries"], json!([]));
+    let checked = ledger.import_excel(&path, etc_options(), None).unwrap();
+    ledger.import_excel(&path, etc_options(), Some(checked)).unwrap();
+
+    write("客户三");
+    let conflict = ledger.import_excel(&path, etc_options(), None).unwrap();
+    assert!(!conflict["errors"].as_array().unwrap().is_empty());
+    assert!(ledger.import_excel(&path, etc_options(), Some(conflict)).is_err());
+    let data = ledger.data().unwrap();
+    let saved = data["entries"].as_array().unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["party"], "客户二");
+}
+
+#[test]
+fn etc_preserves_trailing_spaces_in_brands_through_preview_and_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
+    let path = dir.path().join("品牌_ETC费用.xlsx");
+    etc_workbook(&[
+        ["蔚来", "客户", "10", "上海", "沪A12345", "南京"],
+        ["蔚来 ", "客户", "20", "上海", "沪A12345", "南京"],
+    ])
+    .save(&path)
+    .unwrap();
+
+    let check_brands = |entries: &Value| {
+        let rows = entries.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for (brand, cents) in [("蔚来", 1000), ("蔚来 ", 2000)] {
+            assert!(rows.iter().any(|row| row["brand"] == brand && row["cents"] == cents));
+        }
+    };
+    let preview = ledger.import_excel(&path, etc_options(), None).unwrap();
+    check_brands(&preview["entries"]);
+    ledger.import_excel(&path, etc_options(), Some(preview)).unwrap();
+    check_brands(&ledger.data().unwrap()["entries"]);
+}

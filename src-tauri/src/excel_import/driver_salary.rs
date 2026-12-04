@@ -1,5 +1,5 @@
 use super::{
-    amount, cell, err, fingerprint, header_indices, Detail, ExcelImporter, ImportRun,
+    amount, cell, err, fingerprint, header_indices, is_explicit_zero, Detail, ExcelImporter, ImportRun,
     PreparedSheet, Result, SheetProject, WholeSheetRun, Workbook,
 };
 use calamine::{Data, Range, Reader};
@@ -105,20 +105,6 @@ impl ExcelImporter for DriverSalaryImporter {
             source_table: "excel_salary_sources",
             prepare: prepare_sheet,
         })
-    }
-}
-
-fn is_explicit_zero(value: &Data) -> bool {
-    match value {
-        Data::Int(n) => *n == 0,
-        Data::Float(n) => *n == 0.0,
-        Data::String(text) => {
-            let text = text.trim();
-            // Check the significand too: a nonzero fraction can underflow to 0 as f64.
-            let significand = text.split(['e', 'E']).next().unwrap_or("");
-            text.parse::<f64>() == Ok(0.0) && !significand.bytes().any(|c| matches!(c, b'1'..=b'9'))
-        }
-        _ => false,
     }
 }
 

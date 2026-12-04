@@ -18,6 +18,8 @@ mod batch_tests;
 
 #[path = "excel_import/driver_salary.rs"]
 mod driver_salary;
+#[path = "excel_import/etc_fee.rs"]
+mod etc_fee;
 #[path = "excel_import/freight.rs"]
 mod freight;
 #[path = "excel_import/pickup.rs"]
@@ -92,6 +94,9 @@ fn builtin_importers() -> &'static ImportRegistry {
         registry
             .register("倒板费", transfer_fee::TransferFeeImporter)
             .expect("unique transfer fee importer");
+        registry
+            .register("ETC费用", etc_fee::EtcFeeImporter)
+            .expect("unique ETC fee importer");
         registry
     })
 }
@@ -318,6 +323,20 @@ fn amount(value: Option<&Data>) -> Result<i64> {
             cents(&json!(format!("{n:.2}")))
         }
         _ => cents(&json!(value.map_or_else(String::new, cell))),
+    }
+}
+
+fn is_explicit_zero(value: &Data) -> bool {
+    match value {
+        Data::Int(n) => *n == 0,
+        Data::Float(n) => *n == 0.0,
+        Data::String(text) => {
+            let text = text.trim();
+            // Check the significand too: a nonzero fraction can underflow to 0 as f64.
+            let significand = text.split(['e', 'E']).next().unwrap_or("");
+            text.parse::<f64>() == Ok(0.0) && !significand.bytes().any(|c| matches!(c, b'1'..=b'9'))
+        }
+        _ => false,
     }
 }
 
@@ -871,10 +890,10 @@ impl ImportRegistry {
                 )?;
                 let entry_id = tx.last_insert_rowid();
                 if !group.start.is_empty() || !group.end.is_empty() {
-                    // Keep workbook labels even when a reused address has extra details.
+                    // Keep the workbook's route and brand labels as shown in the preview.
                     tx.execute(
-                        "UPDATE entries SET start_address=?,end_address=? WHERE id=?",
-                        params![group.start, group.end, entry_id],
+                        "UPDATE entries SET start_address=?,end_address=?,brand=? WHERE id=?",
+                        params![group.start, group.end, group.brand, entry_id],
                     )
                     .map_err(err)?;
                 }

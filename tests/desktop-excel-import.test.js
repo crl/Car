@@ -28,8 +28,14 @@ async function openImport(t, { kind = '收入', defaultCategory = '运费', requ
     this.open = false;
     this.dispatchEvent(new dom.window.Event('close'));
   };
-  dom.window.HTMLElement.prototype.showPopover = function () { this.setAttribute('data-open', ''); };
-  dom.window.HTMLElement.prototype.hidePopover = function () { this.removeAttribute('data-open'); };
+  dom.window.HTMLElement.prototype.showPopover = function () {
+    this.setAttribute('data-open', '');
+    this.style.display = 'block';
+  };
+  dom.window.HTMLElement.prototype.hidePopover = function () {
+    this.removeAttribute('data-open');
+    this.style.removeProperty('display');
+  };
   const matches = dom.window.Element.prototype.matches;
   dom.window.Element.prototype.matches = function (selector) {
     return selector === ':popover-open' ? this.hasAttribute('data-open') : matches.call(this, selector);
@@ -115,6 +121,7 @@ test('mixed payroll can select only the fee from a shared sheet', async t => {
   const sources = ['司机工资','外包服务费'].map(category => ({sheet:'十月',category,enabled:true}));
   const {dialog,form,calls,preview,Event} = await openImport(t, {kind:'支出',defaultCategory:'司机工资',requiresParty:false,sources});
   assert.equal(form.elements.category, undefined);
+  assert.equal(dialog.querySelector('.import-project-trigger, .import-project-popover'), null);
   assert.equal(form.elements.party, undefined);
   const [salary,fee] = form.querySelectorAll('[name="sheets"]');
   assert.ok(salary.checked && fee.checked);
@@ -225,6 +232,105 @@ test('an unavailable default project requires an explicit choice in the same dir
   assert.equal(calls.length, 0);
 });
 
+test('project search filters enabled projects by name, pinyin and initials and preserves the preview until the selection changes', async t => {
+  const categories = [...projects, {kind: '支出', name: 'ETC费用', active: true}];
+  const {dialog, form, calls, Event} = await openImport(t, {
+    kind: '支出', defaultCategory: 'ETC费用', requiresParty: false, categories,
+  });
+  const trigger = form.querySelector('button.import-project-trigger');
+  const panel = dialog.querySelector('.import-project-popover[popover]');
+  assert.ok(trigger && panel);
+  const input = panel.querySelector('input[role=combobox]');
+  const select = form.querySelector('select[name=category]');
+  const visibleOptions = () => [...panel.querySelectorAll('[role=option]:not([hidden])')];
+  const search = query => {
+    input.value = query;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+  };
+  const preview = dialog.querySelector('[data-preview]');
+  const check = dialog.querySelector('[data-check]');
+  const confirm = dialog.querySelector('[data-import]');
+  await check.onclick();
+  const originalPreview = preview.textContent;
+  assert.match(trigger.textContent, /ETC费用/);
+  trigger.click();
+  assert.ok(panel.matches(':popover-open'));
+  assert.equal(input, dialog.ownerDocument.activeElement);
+  const allowed = ['提车费', '油费', 'ETC费用'];
+  const allOptions = visibleOptions();
+  assert.equal(allOptions.length, allowed.length);
+  assert.ok(allowed.every(name => allOptions.some(option => option.textContent.includes(name))));
+  const selected = allOptions.filter(option => option.getAttribute('aria-selected') === 'true');
+  assert.equal(selected.length, 1);
+  assert.match(selected[0].textContent, /ETC费用/);
+  for (const query of ['油', 'youfei', 'YF']) {
+    search(query);
+    const options = visibleOptions();
+    assert.equal(options.length, 1, query);
+    assert.match(options[0].textContent, /油费/);
+    assert.equal(select.value, 'ETC费用');
+    assert.equal(preview.textContent, originalPreview);
+    assert.equal(confirm.disabled, false);
+  }
+  search('无此项目');
+  assert.equal(visibleOptions().length, 0);
+  assert.match(panel.querySelector('[role=status]:not([hidden])').textContent, /没有匹配/);
+  input.dispatchEvent(new dialog.ownerDocument.defaultView.KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+  assert.equal(panel.matches(':popover-open'), false);
+  assert.equal(dialog.open, true);
+  assert.equal(preview.textContent, originalPreview);
+  assert.equal(confirm.disabled, false);
+
+  trigger.click();
+  assert.equal(input.value, '');
+  assert.equal(visibleOptions().length, allowed.length);
+  visibleOptions().find(option => option.textContent.includes('ETC费用')).click();
+  assert.equal(preview.textContent, originalPreview);
+  assert.equal(confirm.disabled, false);
+  trigger.click();
+  search('youfei');
+  visibleOptions()[0].click();
+  assert.equal(select.value, '油费');
+  assert.match(trigger.textContent, /油费/);
+  assert.equal(panel.matches(':popover-open'), false);
+  assert.equal(confirm.disabled, true);
+  assert.equal(preview.textContent, '');
+  await check.onclick();
+  assert.equal(calls.at(-1).options.category, '油费');
+  await confirm.onclick();
+  assert.equal(calls.at(-1).expected.category, '油费');
+});
+
+test('arrow keys highlight a project and Enter applies it as the only selection', async t => {
+  const {dialog, form} = await openImport(t);
+  const trigger = form.querySelector('button.import-project-trigger');
+  assert.ok(trigger);
+  trigger.click();
+  const panel = dialog.querySelector('.import-project-popover[popover]');
+  const input = panel.querySelector('input[role=combobox]');
+  const press = key => input.dispatchEvent(new dialog.ownerDocument.defaultView.KeyboardEvent('keydown', {key, bubbles: true}));
+  const highlighted = () => panel.querySelector('[role=option].is-active:not([hidden])');
+  press('ArrowDown');
+  const first = highlighted();
+  assert.ok(first);
+  const list = [...panel.querySelectorAll('[role=option]:not([hidden])')];
+  const [forward, back] = first === list[0] ? ['ArrowDown', 'ArrowUp'] : ['ArrowUp', 'ArrowDown'];
+  press(forward);
+  assert.ok(highlighted() && highlighted() !== first);
+  press(back);
+  assert.equal(highlighted(), first);
+  assert.equal(form.elements.category.value, '运费');
+  if (!first.textContent.includes('其他收入')) press(forward);
+  assert.match(highlighted().textContent, /其他收入/);
+  press('Enter');
+  assert.equal(form.elements.category.value, '其他收入');
+  assert.equal(panel.matches(':popover-open'), false);
+  trigger.click();
+  const selected = panel.querySelectorAll('[role=option][aria-selected=true]');
+  assert.equal(selected.length, 1);
+  assert.match(selected[0].textContent, /其他收入/);
+});
+
 test('a blocked preview opens a separate problem panel and discards its contents when the preview changes', async t => {
   const { dialog, form, preview, Event } = await openImport(t);
   const confirm = dialog.querySelector('[data-import]');
@@ -241,7 +347,7 @@ test('a blocked preview opens a separate problem panel and discards its contents
   const body = dialog.querySelector('.modal-body');
   body.scrollTop = 240;
   details.click();
-  const panel = dialog.querySelector('[popover=manual]');
+  const panel = dialog.querySelector('#importProblems[popover=manual]');
   assert.ok(panel, 'problems open in a separate non-modal popover');
   assert.equal(panel.matches(':popover-open'), true);
   assert.equal(details.getAttribute('aria-expanded'), 'true');
