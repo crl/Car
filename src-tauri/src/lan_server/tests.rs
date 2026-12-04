@@ -75,6 +75,7 @@ fn native_operations_and_variant_mutation_paths_are_unroutable() {
         ("/api/categories", "categories"),
         ("/api/categories/delete", "categories/delete"),
         ("/api/addresses", "addresses"),
+        ("/api/addresses/delete-preview", "addresses/delete-preview"),
         ("/api/addresses/delete", "addresses/delete"),
         ("/api/addresses/merge-preview", "addresses/merge-preview"),
         ("/api/addresses/merge", "addresses/merge"),
@@ -497,7 +498,7 @@ async fn https_cookie_enables_ledger_writes_and_http_ignores_the_same_cookie() {
     )
     .await;
     assert_eq!(blocked.status(), StatusCode::UNAUTHORIZED);
-    for path in ["/api/addresses/merge-preview", "/api/addresses/merge"] {
+    for path in ["/api/addresses/delete-preview", "/api/addresses/merge-preview", "/api/addresses/merge"] {
         let blocked = call(&service, &guest, request(&guest, Method::POST, path, Some(token), json!({}))).await;
         assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
         let blocked = call(&service, &admin, request(&admin, Method::POST, path, None, json!({}))).await;

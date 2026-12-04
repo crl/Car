@@ -1,5 +1,6 @@
 #[path = "excel_import.rs"]
 pub mod excel_import;
+mod address_delete;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -551,13 +552,11 @@ impl Ledger {
             "addresses/merge" => {
                 return merge_duplicate_addresses(c, &d);
             }
+            "addresses/delete-preview" => {
+                return address_delete::preview(c, i.ok_or("请选择地址")?);
+            }
             "addresses/delete" => {
-                if c.execute("UPDATE addresses SET active=0 WHERE id=? AND active=1", [i])
-                    .map_err(err)?
-                    == 0
-                {
-                    return Err("地址已删除，请刷新".into());
-                }
+                return address_delete::delete(c, i.ok_or("请选择地址")?, &d);
             }
             "addresses" => {
                 let mut n = text(&d, "name");
@@ -1065,7 +1064,8 @@ mod regression_tests {
         l.save("entries", e.clone()).unwrap();
         l.save("addresses", json!({"id":1,"name":"新上海"}))
             .unwrap();
-        l.save("addresses/delete", json!({"id":2})).unwrap();
+        // Simulate an archived address from a ledger predating replacement on deletion.
+        l.conn.execute("UPDATE addresses SET active=0 WHERE id=2", []).unwrap();
         assert!(l.save("entries", e.clone()).is_err());
         l.save("categories/delete", json!({"id":1})).unwrap();
         e["id"] = json!(1);
@@ -1184,3 +1184,7 @@ fn vehicle_color_defaults_to_none_and_validates_saves() {
     ledger.save("cars",json!({"id":1,"plate":"A","color":""})).unwrap();
     assert_eq!(ledger.data().unwrap()["cars"][0]["color"], "");
 }
+
+#[cfg(test)]
+#[path = "address_deletion_tests.rs"]
+mod address_deletion_tests;

@@ -52,6 +52,7 @@ async function start(url,{native=false,authenticated=false}={}){
   const response=(result,status=200)=>new Response(JSON.stringify(result),{status,headers:{'Content-Type':'application/json'}});
   if(path==='/api/account'&&method==='GET')return response({authenticated:session,admin_url:adminUrl});
   if(path==='/api/data'&&method==='GET')return response(data);
+  if(path==='/api/addresses/delete-preview'&&method==='POST')return session?response({count:0}):response({error:'会话已失效'},401);
   if(path.startsWith('/api/regions?')&&method==='GET')return response({items:[{code:'310000',name:'上海市',path:'上海市',level:1}]});
   if(path==='/api/login'&&method==='POST'&&w.location.protocol==='https:'){
    if(body.username==='root'&&body.password==='s3cret'){session=true;return response({authenticated:true})}
@@ -107,6 +108,22 @@ async function start(url,{native=false,authenticated=false}={}){
  };
 }
 const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+
+test('address deletion preview uses the authenticated HTTPS record API',async()=>{
+ const options={method:'POST',body:JSON.stringify({id:1})};
+ const path='/api/addresses/delete-preview';
+ const admin=await start(adminUrl,{authenticated:true});
+ try{
+  const result=await admin.w.api.request(path,options);
+  assert.deepEqual(await result.json(),{count:0});
+  assert.equal(admin.requests.at(-1).credentials,'same-origin');
+ }finally{admin.close()}
+ const guest=await start(guestUrl);
+ try{
+  await assert.rejects(guest.w.api.request(path,options));
+  assert.equal(guest.requests.some(request=>request.path===path),false);
+ }finally{guest.close()}
+});
 
 test('HTTP guests open the requested vehicle and can follow an HTTPS link for the current workspace',async()=>{
  const h=await start(guestUrl+'#/cars/1',{authenticated:true}),{w,d}=h;

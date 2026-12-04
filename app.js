@@ -9,6 +9,7 @@ let data={cars:[],entries:[],categories:[],addresses:[],drivers:[]};const $=id=>
 let isAdmin=false;
 onAccountChange((value,{expired}={})=>{
  isAdmin=value;
+ if(!value)$('addressDeleteDialog')?.close();
  if(expired){
   renderLoadedRoute();
   openAccount('登录已失效，请重新登录后再试。');
@@ -131,7 +132,16 @@ function markAddressAliasConflict(message){
  return true;
 }
 function addressForm(id){let a=data.addresses.find(a=>a.id===id)||{};openForm(id?'修改地址':'新增地址',addressFields(a),'/api/addresses',id)}
-async function removeAddress(id){if(!await confirmDialog('删除此地址？历史账目保留原地址。'))return;try{let r=await service.request('/api/addresses/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});let result=await r.json();if(!r.ok)throw Error(result.error);await load()}catch(e){$('message').textContent=e.message||'删除失败，请重试'}}
+async function removeAddress(id){
+ const address=data.addresses.find(row=>row.id===id&&row.active);
+ if(!isAdmin||!address)return;
+ if(!address.region_code)return openCustomAddressDelete(address);
+ if(!await confirmDialog('移除此常用地区？历史账目保留原地址。'))return;
+ try{
+  await requestAddressAction('delete',{id});
+  await load();
+ }catch(error){$('message').textContent=error.message||String(error)}
+}
 
 function renderDrivers(){
  document.querySelector('header small')?.remove();
@@ -724,14 +734,28 @@ async function expandRegionNodeData(el){if(el.dataset.loaded)return;let items=aw
 async function confirmRegion(){if(!isAdmin){document.getElementById("regionError").textContent="游客模式为只读，请登录管理员账号";return}if(!regionSelection||regionSelection.level<2)return;let {side,id}=regionContext;$('regionConfirm').disabled=true;$('regionError').textContent='';try{let existing=data.addresses.find(a=>a.active&&a.region_code===regionSelection.code);let target=existing;if(!existing||id){let r=await service.request('/api/addresses',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({region_code:regionSelection.code,...(id?{id}:{})})});let result=await r.json();if(!r.ok)throw Error(result.error);let fresh=await service.request('/api/data');if(!fresh.ok)throw Error('已保存，刷新失败，请重试');data=await fresh.json();target=data.addresses.find(a=>a.active&&a.region_code===regionSelection.code)}if(side){$('form').elements[side+'_address'].value=addressLabel(target);syncRoute()}else renderAddresses();closeRegion();notify(side?'地区已选择并加入常用':'常用地区已保存')}catch(e){$('regionError').textContent=e.message||'保存失败，请重试'}finally{$('regionConfirm').disabled=false}}
 const customAddressForm=addressForm;
 addressForm=function(id){const address=data.addresses.find(address=>address.id===id);if(address&&!address.region_code){customAddressForm(id);return}openRegion(null,id)};
-renderAddresses=function(){document.querySelector('main').innerHTML=`<p id="message" role="status"></p><section><div class="toolbar"><h2>全国行政区划</h2><button onclick="openRegion()">浏览省 / 市 / 区县 / 乡镇</button></div><p class="help">基础库只读，选择地区可加入常用。数据版本：2023-06-30，覆盖大陆31个省级地区，不含港澳台；不代表最新区划。</p></section><section><div class="toolbar"><h2>常用地区</h2><input id="addressSearch" placeholder="搜索常用地区" oninput="renderAddressRows()">${isAdmin?'<button onclick="openRegion()">＋ 添加常用地区</button>':''}</div><p class="help">修改或移除常用地区不影响基础库与历史路线。</p><table><thead><tr><th>地区</th><th>说明</th><th>操作</th></tr></thead><tbody id="addressRows"></tbody></table></section><section><div class="toolbar"><h2>自定义地址</h2><input id="customAddressSearch" aria-label="搜索自定义地址" placeholder="搜索名称或详细地址" oninput="renderCustomAddressRows()">${isAdmin?'<button onclick="customAddressForm()">＋ 新增自定义地址</button><button type="button" class="secondary address-merge-trigger" onclick="openAddressMerge()">合并重复项</button>':''}</div><table class="custom-address-table"><thead><tr><th>地址名称</th><th>详细地址</th><th>操作</th><th class="custom-address-repeat" aria-hidden="true">地址名称</th><th class="custom-address-repeat" aria-hidden="true">详细地址</th><th class="custom-address-repeat" aria-hidden="true">操作</th></tr></thead><tbody id="customAddressRows"></tbody></table></section>`;renderAddressRows();renderCustomAddressRows()};
+renderAddresses=function(){
+ const main=document.querySelector('main');
+ const access=isAdmin?'admin':'guest';
+ if(main.dataset.addressAccess!==access||!$('customAddressSearch')){
+  const customQuery=$('customAddressSearch')?.value??'';
+  const regionQuery=$('addressSearch')?.value??'';
+  main.innerHTML=`<p id="message" role="status"></p><section><div class="toolbar"><h2>全国行政区划</h2><button onclick="openRegion()">浏览省 / 市 / 区县 / 乡镇</button></div><p class="help">基础库只读，选择地区可加入常用。数据版本：2023-06-30，覆盖大陆31个省级地区，不含港澳台；不代表最新区划。</p></section><section><div class="toolbar"><h2>常用地区</h2><input id="addressSearch" placeholder="搜索常用地区" oninput="renderAddressRows()">${isAdmin?'<button onclick="openRegion()">＋ 添加常用地区</button>':''}</div><p class="help">修改或移除常用地区不影响基础库与历史路线。</p><table><thead><tr><th>地区</th><th>说明</th><th>操作</th></tr></thead><tbody id="addressRows"></tbody></table></section><section><div class="toolbar"><h2>自定义地址</h2><input id="customAddressSearch" aria-label="搜索自定义地址" placeholder="搜索名称或详细地址" oninput="renderCustomAddressRows()">${isAdmin?'<button onclick="customAddressForm()">＋ 新增自定义地址</button><button type="button" class="secondary address-merge-trigger" onclick="openAddressMerge()">合并重复项</button>':''}</div><table class="custom-address-table"><thead><tr><th>地址名称</th><th>详细地址</th><th>操作</th><th class="custom-address-repeat" aria-hidden="true">地址名称</th><th class="custom-address-repeat" aria-hidden="true">详细地址</th><th class="custom-address-repeat" aria-hidden="true">操作</th></tr></thead><tbody id="customAddressRows"></tbody></table></section>`;
+  main.dataset.addressAccess=access;
+  $('customAddressSearch').value=customQuery;
+  $('addressSearch').value=regionQuery;
+ }
+ $('message').replaceChildren();
+ renderAddressRows();
+ renderCustomAddressRows();
+};
 renderAddressRows=function(){const matchText=createTextMatcher($('addressSearch').value);$('addressRows').innerHTML=data.addresses.filter(a=>a.active&&a.region_code&&matchesAddress(a,matchText)).map(a=>`<tr><td>${esc(a.name)}</td><td>行政区划常用地区</td><td>${isAdmin?`<button onclick="openRegion(null,${a.id})">修改</button><button class="danger" onclick="removeAddress(${a.id})">移除常用</button>`:'只读'}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">暂无常用地区。</td></tr>';refreshTables()};
-async function requestAddressMerge(action,payload={}){
+async function requestAddressAction(action,payload={}){
  const response=await service.request('/api/addresses/'+action,{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
  });
  const result=await response.json();
- if(!response.ok)throw Error(result.error||'地址合并请求失败');
+ if(!response.ok)throw Error(result.error||'地址操作失败，请重试');
  return result;
 }
 function openAddressMerge(){
@@ -775,7 +799,7 @@ function openAddressMerge(){
   count.textContent='';
   list.textContent='正在检查自定义地址…';
   try{
-   const {pairs}=await requestAddressMerge('merge-preview');
+   const {pairs}=await requestAddressAction('merge-preview');
    list.innerHTML=pairs.length?pairs.map(pair=>`<label class="address-merge-pair"><input type="checkbox" value="${esc(JSON.stringify({source_id:pair.source_id,target_id:pair.target_id}))}" ${pair.blocked?'disabled':''}><span><strong>${esc(pair.source_name)} → ${esc(pair.target_name)}</strong><small>合并后别名：${esc(pair.aliases.join('、'))}</small>${pair.blocked?`<small class="field-error">${esc(pair.blocked)}</small>`:''}</span></label>`).join(''):'<p class="help">未发现仅相差「市」的自定义地址。</p>';
   }catch(error){
    list.textContent='';
@@ -794,7 +818,7 @@ function openAddressMerge(){
   save.disabled=refresh.disabled=selectAll.disabled=true;
   try{
    if(!await confirmDialog('确定合并所选的 '+pairs.length+' 组地址？'))return;
-   const result=await requestAddressMerge('merge',{pairs});
+   const result=await requestAddressAction('merge',{pairs});
    $('modal').close();
    await load();
    notify('已合并 '+result.merged+' 组地址');
@@ -807,6 +831,120 @@ function openAddressMerge(){
   }
  };
  refreshCandidates();
+}
+async function openCustomAddressDelete(address){
+ if($('addressDeleteDialog'))return;
+ const dialog=document.createElement('dialog');
+ dialog.id='addressDeleteDialog';
+ dialog.setAttribute('aria-labelledby','addressDeleteTitle');
+ dialog.innerHTML=`
+  <div class="modal-head"><h2 id="addressDeleteTitle">删除自定义地址</h2></div>
+  <div class="modal-body">
+   <p data-delete-count role="status">正在检查「${esc(address.name)}」的账目引用…</p>
+   <fieldset data-address-replacement hidden>
+    <legend>替换地址</legend>
+    <input type="search" data-replacement-search aria-label="搜索替换地址" placeholder="搜索名称、别名或详细地址" autocomplete="off">
+    <div data-replacement-options></div><p class="help" data-replacement-empty hidden></p>
+    <p data-replacement-summary aria-live="polite" hidden></p>
+   </fieldset>
+   <p data-delete-error class="field-error" role="alert"></p>
+   <button type="button" class="text-button" data-reload-replacements hidden>刷新候选与账目笔数</button>
+  </div>
+  <div class="modal-footer row">
+   <button type="button" class="secondary" data-cancel-address-delete autofocus>取消</button>
+   <button type="button" class="danger" data-confirm-address-delete disabled>确认删除</button>
+  </div>`;
+ const field=key=>dialog.querySelector('[data-'+key+']');
+ const countLabel=field('delete-count'),pick=field('address-replacement');
+ const search=field('replacement-search'),list=field('replacement-options'),empty=field('replacement-empty');
+ const summary=field('replacement-summary'),error=field('delete-error'),refresh=field('reload-replacements');
+ const confirm=field('confirm-address-delete'),cancel=field('cancel-address-delete');
+ let count=null,selected=null,addresses=data.addresses,checking=false,saving=false;
+ const candidates=()=>addresses.filter(row=>row.active&&!row.region_code&&row.id!==address.id);
+
+ function updateControls(){
+  const busy=checking||saving;
+  pick.hidden=!(count>0);
+  pick.disabled=busy;
+  refresh.disabled=busy;
+  refresh.hidden=(count===0&&!error.textContent)||(checking&&count===null);
+  cancel.disabled=saving;
+  confirm.disabled=busy||count===null||(count>0&&!selected);
+  confirm.textContent=count>0?'确认替换并删除':'确认删除';
+  summary.hidden=!selected;
+  summary.textContent=selected?address.name+' → '+selected.name:'';
+ }
+ function renderCandidates(){
+  const all=candidates(),match=createTextMatcher(search.value);
+  const visible=all.filter(row=>matchesAddress(row,match));
+  list.innerHTML=visible.map(row=>`<label><input type="radio" name="replacement_id" value="${row.id}" ${selected?.id===row.id?'checked':''}><span>${esc(row.name)}${row.detail?'<small>'+esc(row.detail)+'</small>':''}</span></label>`).join('');
+  empty.hidden=!!visible.length;
+  empty.textContent=all.length?'没有匹配的自定义地址。':'没有其他可用的自定义地址。请取消后先新增地址。';
+ }
+ function showCount(next,changed=false){
+  if(!Number.isSafeInteger(next)||next<0)throw Error('无法读取账目笔数，请重新检查。');
+  count=next;
+  if(count===0)selected=null;
+  const prefix=changed?'引用笔数已变化，请重新确认。':'';
+  countLabel.textContent=prefix+'「'+address.name+'」关联 '+count+' 笔账目。'
+   +(count?'删除前请选择替换地址，关联账目的起点或终点将同步更新。':'可以直接删除。');
+ }
+ async function check(refreshList){
+  checking=true;
+  error.textContent='';
+  updateControls();
+  try{
+   if(refreshList){
+    const response=await service.request('/api/data');
+    if(!response.ok)throw Error('读取地址失败，请重试。');
+    addresses=(await response.json()).addresses;
+    selected=candidates().find(row=>row.id===selected?.id)||null;
+   }
+   const result=await requestAddressAction('delete-preview',{id:address.id});
+   if(!dialog.open)return;
+   showCount(result.count,count!==null&&result.count!==count);
+   renderCandidates();
+  }catch(e){
+   count=null;
+   countLabel.textContent='尚未取得「'+address.name+'」的账目笔数。';
+   error.textContent=e.message||String(e);
+  }finally{checking=false;updateControls()}
+ }
+ search.oninput=renderCandidates;
+ list.onchange=event=>{
+  selected=candidates().find(row=>row.id===Number(event.target.value))||null;
+  updateControls();
+ };
+ refresh.onclick=()=>check(true);
+ cancel.onclick=()=>dialog.close();
+ dialog.addEventListener('cancel',event=>{if(saving)event.preventDefault()});
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ confirm.onclick=async()=>{
+  if(confirm.disabled||!isAdmin)return;
+  saving=true;
+  error.textContent='';
+  updateControls();
+  try{
+   const payload={id:address.id,expected_count:count};
+   if(count>0)payload.replacement_id=selected.id;
+   const result=await requestAddressAction('delete',payload);
+   if(result?.status==='references_changed'){
+    showCount(result.count,true);
+    renderCandidates();
+    return;
+   }
+   dialog.close();
+   try{await load()}catch{
+    notify('地址已删除，列表刷新失败，请重新打开地址管理。');
+    return;
+   }
+   notify('已删除「'+address.name+'」'+(count?'，已替换 '+count+' 笔账目的地址':''));
+  }catch(e){error.textContent=e.message||String(e)}
+  finally{saving=false;updateControls()}
+ };
+ document.body.append(dialog);
+ dialog.showModal();
+ await check(false);
 }
 function renderCustomAddressRows(){
  const query=$('customAddressSearch').value.trim(),matchText=createTextMatcher(query);

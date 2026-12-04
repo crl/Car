@@ -305,6 +305,19 @@ body:not(.guest-mode) #accountButton:not([data-account-pending]) #accountAvatar{
 .filter-option-sort{width:24px;height:24px;min-height:24px;border-radius:6px}.filter-option-sort svg{display:block;flex:none}
 .address-alias-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;margin-bottom:8px}.address-aliases legend{margin-bottom:6px}
 .address-merge-trigger{margin-left:auto}.address-merge-pair{display:grid;grid-template-columns:auto 1fr;align-items:start;gap:10px;padding:10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px}.address-merge-pair input{margin:3px 0 0}.address-merge-pair small{display:block;margin-top:4px}.address-merge-pair .field-error{color:#a22}
+#addressDeleteDialog[open]{display:flex;flex-direction:column;width:min(500px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
+#addressDeleteDialog [data-delete-count]{margin:0;overflow-wrap:anywhere}
+#addressDeleteDialog [data-address-replacement]{margin-top:16px}
+#addressDeleteDialog legend{margin-bottom:6px;color:var(--ink);font-size:13px}
+#addressDeleteDialog [data-replacement-options]{max-height:min(230px,31dvh);overflow:auto;overscroll-behavior:contain;margin-top:7px}
+#addressDeleteDialog [data-replacement-options] label{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:8px;cursor:pointer;overflow-wrap:anywhere}
+#addressDeleteDialog [data-replacement-options] label:hover{background:var(--surface)}
+#addressDeleteDialog [data-replacement-options] label:has(:checked){background:var(--primary-soft);color:#5d3c9c}
+#addressDeleteDialog [type=radio]{flex:none;width:16px;height:16px;min-height:0;margin:0}
+#addressDeleteDialog [data-replacement-options] small{display:block;margin-top:2px;color:var(--muted);font-weight:400}
+#addressDeleteDialog [data-replacement-summary]{margin:12px 0 0;padding:8px 10px;background:var(--surface);border-radius:7px;overflow-wrap:anywhere}
+#addressDeleteDialog [data-delete-error]:not(:empty){margin:10px 0 0}
+#addressDeleteDialog [data-reload-replacements]{margin-top:6px}
 .address-merge-tools{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}.address-merge-tools #addressMergeSelectAll{width:24px;height:24px;min-height:24px;padding:0;border-radius:6px}.address-merge-tools #addressMergeSelectAll:hover{background:var(--primary-soft)}#addressMergeSelectAll .merge-select-clear,#addressMergeSelectAll[aria-pressed=true] .merge-select-check{display:none}#addressMergeSelectAll[aria-pressed=true] .merge-select-clear{display:inline}
 .address-ledger-link{color:inherit}.address-ledger-link:hover{color:var(--blue);text-decoration:underline}.ledger-address-filter{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:0 14px;color:var(--blue);font-size:13px}.ledger-address-filter button{min-height:28px;padding:3px 6px}
 .vehicle-note-color{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}.has-vehicle-marker>td:has(>.vehicle-row-marker){position:relative}.vehicle-row-marker{position:absolute;inset:0 auto 0 0;width:5px}.vehicle-row-marker[data-color=red],.vehicle-color-swatch[data-color=red]{background:#e05263}.vehicle-row-marker[data-color=orange],.vehicle-color-swatch[data-color=orange]{background:#e38939}.vehicle-row-marker[data-color=yellow],.vehicle-color-swatch[data-color=yellow]{background:#d6a619}.vehicle-row-marker[data-color=green],.vehicle-color-swatch[data-color=green]{background:#2a9973}.vehicle-row-marker[data-color=blue],.vehicle-color-swatch[data-color=blue]{background:#4685df}.vehicle-row-marker[data-color=purple],.vehicle-color-swatch[data-color=purple]{background:#8056c7}@media(max-width:700px){.has-vehicle-marker{position:relative}.has-vehicle-marker>td:has(>.vehicle-row-marker){position:static}.vehicle-row-marker{border-radius:5px 0 0 5px}}

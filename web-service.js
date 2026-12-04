@@ -7,7 +7,8 @@ export function createWebService(send,{secure,onSessionExpired}){
    if(method==='GET'&&(path==='/api/data'||path.startsWith('/api/regions?'))){
     return send(path,{credentials:'same-origin'});
    }
-   if(method!=='POST'||!recordWrite.test(path)||!secure)throw Error('浏览器不支持此操作');
+   const allowedPost=recordWrite.test(path)||path==='/api/addresses/delete-preview';
+   if(method!=='POST'||!allowedPost||!secure)throw Error('浏览器不支持此操作');
    const response=await send(path,{...options,credentials:'same-origin'});
    if(response.status===401)onSessionExpired();
    return response;

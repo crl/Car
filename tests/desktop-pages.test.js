@@ -698,11 +698,70 @@ test('custom addresses have a separate searchable CRUD list and editable form',a
  }finally{h.close()}
 });
 
+test('custom address search survives data refresh, creation, editing and deletion until cleared',async()=>{
+ const h=await page('/addresses'),{w}=h,d=w.document,state=fixture();
+ try{
+  state.addresses[0].name='嘉兴南站';
+  w.service.request=async(path,options)=>{
+   if(path==='/api/addresses'){
+    const record=JSON.parse(options.body);
+    if(record.id)Object.assign(state.addresses.find(row=>row.id===record.id),record);
+    else state.addresses.push({...record,id:3,active:1});
+   }
+   if(path==='/api/addresses/delete-preview')return {ok:true,json:async()=>({count:0})};
+   if(path==='/api/addresses/delete')state.addresses.find(row=>row.id===JSON.parse(options.body).id).active=0;
+   return {ok:true,json:async()=>structuredClone(state)};
+  };
+  const setSearch=value=>{
+   const input=d.querySelector('#customAddressSearch');
+   input.value=value;
+   input.dispatchEvent(new w.Event('input',{bubbles:true}));
+   w.renderCustomAddressRows();
+  };
+  const checkList=(query,names)=>{
+   assert.equal(d.querySelector('#customAddressSearch').value,query);
+   const links=[...d.querySelectorAll('#customAddressRows .address-ledger-link')];
+   assert.deepEqual(links.map(link=>link.textContent).sort(),names.slice().sort());
+  };
+  await w.load();
+  setSearch('嘉兴');
+  checkList('嘉兴',['嘉兴南站']);
+
+  state.addresses[0].detail='东门';
+  await w.load();
+  checkList('嘉兴',['嘉兴南站']);
+  assert.match(d.querySelector('#customAddressRows').textContent,/东门/);
+
+  w.customAddressForm();
+  const form=d.querySelector('#form');
+  form.elements.name.value='嘉兴北站';
+  await form.onsubmit({preventDefault(){}});
+  checkList('嘉兴',['嘉兴南站','嘉兴北站']);
+
+  w.customAddressForm(1);
+  form.elements.name.value='湖州南站';
+  await form.onsubmit({preventDefault(){}});
+  checkList('嘉兴',['嘉兴北站']);
+
+  await w.removeAddress(3);
+  await d.querySelector('[data-confirm-address-delete]').onclick();
+  checkList('嘉兴',[]);
+  assert.match(d.querySelector('#customAddressRows').textContent,/没有匹配/);
+  await w.load();
+  checkList('嘉兴',[]);
+
+  setSearch('');
+  await w.load();
+  checkList('',['湖州南站','杭州']);
+ }finally{h.close()}
+});
+
 test('custom addresses save delete and become route suggestions',async()=>{
  const h=await page('/addresses'),w=h.w,d=w.document,state=fixture();
  try{
   w.service.request=async(path,options={})=>{
    if(path==='/api/addresses'){const record=JSON.parse(options.body);state.addresses.push({id:3,active:1,...record});}
+   if(path==='/api/addresses/delete-preview')return {ok:true,json:async()=>({count:0})};
    if(path==='/api/addresses/delete')state.addresses.find(address=>address.id===JSON.parse(options.body).id).active=0;
    return {ok:true,json:async()=>structuredClone(state)};
   };
@@ -710,7 +769,99 @@ test('custom addresses save delete and become route suggestions',async()=>{
   await form.onsubmit({preventDefault(){}});assert.match(d.querySelector('#customAddressRows').textContent,/西湖仓库.*8号门/);
   w.entryForm(1);form=d.querySelector('#form');form.elements.start_address.value='xihu';w.suggest('start');
   assert.match(d.querySelector('#start-list').textContent,/西湖仓库/);
-  await w.removeAddress(3);assert.doesNotMatch(d.querySelector('#customAddressRows').textContent,/西湖仓库/);
+  await w.removeAddress(3);
+  assert.equal(d.querySelector('#addressDeleteDialog [data-address-replacement]').hidden,true);
+  assert.match(d.querySelector('#customAddressRows').textContent,/西湖仓库/);
+  await d.querySelector('[data-confirm-address-delete]').onclick();
+  assert.doesNotMatch(d.querySelector('#customAddressRows').textContent,/西湖仓库/);
+ }finally{h.close()}
+});
+
+test('deleting a referenced address requires a selected active custom address and renewed confirmation after a count change',async()=>{
+ const h=await page('/addresses'),{w}=h,d=w.document,state=fixture(),deletes=[];
+ try{
+  state.addresses[1].aliases=['临安仓'];
+  state.addresses.push(
+   {id:3,name:'旧杭州',active:0},
+   {id:4,name:'杭州市',region_code:'330100',active:1}
+  );
+  w.service.request=async(path,options)=>{
+   let result=state;
+   if(path==='/api/addresses/delete-preview')result={count:3};
+   if(path==='/api/addresses/delete'){
+    deletes.push(JSON.parse(options.body));
+    if(deletes.length===1)result={status:'references_changed',count:4};
+    else {state.addresses[0].active=0;result={ok:true}}
+   }
+   return {ok:true,json:async()=>structuredClone(result)};
+  };
+  await w.load();await w.removeAddress(1);
+  const dialog=d.querySelector('#addressDeleteDialog');
+  const confirm=dialog.querySelector('[data-confirm-address-delete]');
+  assert.equal(confirm.disabled,true);
+  assert.match(dialog.querySelector('[data-delete-count]').textContent,/上海.*3/);
+  const search=dialog.querySelector('[data-replacement-search]');
+  for(const term of ['', '杭州', 'hangzhou', 'lac']){
+   search.value=term;search.dispatchEvent(new w.Event('input'));
+   assert.deepEqual([...dialog.querySelectorAll('input[type=radio]')].map(r=>r.value),['2']);
+  }
+  dialog.querySelector('input[value="2"]').click();
+  assert.match(dialog.querySelector('[data-replacement-summary]').textContent,/上海\s*→\s*杭州/);
+  await confirm.onclick();
+  assert.equal(dialog.open,true);
+  assert.match(dialog.querySelector('[data-delete-count]').textContent,/4/);
+  assert.equal(deletes.length,1);
+  assert.equal(state.addresses[0].active,1);
+  await confirm.onclick();
+  assert.deepEqual(deletes,[
+   {id:1,expected_count:3,replacement_id:2},
+   {id:1,expected_count:4,replacement_id:2}
+  ]);
+  assert.equal(d.querySelector('#addressDeleteDialog'),null);
+ }finally{h.close()}
+});
+
+test('deletion with references and no eligible address can be cancelled without a write',async()=>{
+ const h=await page('/addresses'),{w}=h,state=fixture(),requests=[];
+ try{
+  state.addresses=state.addresses.slice(0,1);
+  w.service.request=async path=>{
+   requests.push(path);
+   return {ok:true,json:async()=>path==='/api/addresses/delete-preview'?{count:12}:state};
+  };
+  await w.load();await w.removeAddress(1);
+  const dialog=w.document.querySelector('#addressDeleteDialog');
+  assert.equal(dialog.querySelector('[data-confirm-address-delete]').disabled,true);
+  assert.match(dialog.querySelector('[data-replacement-empty]').textContent,/先新增/);
+  dialog.querySelector('[data-cancel-address-delete]').click();
+  assert.equal(w.document.querySelector('#addressDeleteDialog'),null);
+  assert.equal(requests.includes('/api/addresses/delete'),false);
+ }finally{h.close()}
+});
+
+test('an unavailable replacement can be refreshed before trying again',async()=>{
+ const h=await page('/addresses'),{w}=h,state=fixture();
+ try{
+  const writes=[];
+  w.service.request=async(path,options)=>{
+   if(path==='/api/addresses/delete-preview')return {ok:true,json:async()=>({count:1})};
+   if(path==='/api/addresses/delete'){
+    writes.push(JSON.parse(options.body));
+    state.addresses[1].active=0;
+    return {ok:false,json:async()=>({error:'替换地址已停用'})};
+   }
+   return {ok:true,json:async()=>structuredClone(state)};
+  };
+  await w.load();await w.removeAddress(1);
+  const dialog=w.document.querySelector('#addressDeleteDialog');
+  dialog.querySelector('input[value="2"]').click();
+  await dialog.querySelector('[data-confirm-address-delete]').onclick();
+  assert.match(dialog.querySelector('[role=alert]').textContent,/已停用/);
+  await dialog.querySelector('[data-reload-replacements]').onclick();
+  assert.equal(dialog.querySelector('[data-confirm-address-delete]').disabled,true);
+  assert.equal(dialog.querySelector('input[name=replacement_id]'),null);
+  assert.equal(state.addresses[0].active,1);
+  assert.deepEqual(writes,[{id:1,expected_count:1,replacement_id:2}]);
  }finally{h.close()}
 });
 

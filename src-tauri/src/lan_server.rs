@@ -432,6 +432,7 @@ fn classify<'a>(method: &Method, path: &'a str) -> Option<Action<'a>> {
         (&Method::POST, "/api/categories") => Some(Action::Save("categories")),
         (&Method::POST, "/api/categories/delete") => Some(Action::Save("categories/delete")),
         (&Method::POST, "/api/addresses") => Some(Action::Save("addresses")),
+        (&Method::POST, "/api/addresses/delete-preview") => Some(Action::Save("addresses/delete-preview")),
         (&Method::POST, "/api/addresses/delete") => Some(Action::Save("addresses/delete")),
         (&Method::POST, "/api/addresses/merge-preview") => Some(Action::Save("addresses/merge-preview")),
         (&Method::POST, "/api/addresses/merge") => Some(Action::Save("addresses/merge")),
