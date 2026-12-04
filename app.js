@@ -447,9 +447,55 @@ function sortTableByFilter(panel,descending){
   renderVehicleEntries();
  }
 }
-function installFilterSort(choices){
+function updateLedgerFilterAvailability(choices){
+ const key=choices.dataset.ledgerFilter;
+ const matches=ledgerEntryMatcher($('start').value,$('end').value,key);
+ const available=new Set();
+ for(const entry of ledgerScope()){
+  if(matches(entry))available.add(ledgerOptionValue(entry,key));
+ }
+ for(const option of choices.querySelectorAll('.project-chip')){
+  const missing=!available.has(option.querySelector('input').value);
+  option.classList.toggle('no-ledger-matches',missing);
+  if(missing)option.title='当前筛选条件下没有匹配账目';
+  else option.removeAttribute('title');
+ }
+}
+function installFilterSort(choices,key){
  const panel=choices.closest('[popover]').id;
+ if(key){
+  choices.dataset.ledgerFilter=key;
+  if(choices.closest('[popover]').matches(':popover-open'))updateLedgerFilterAvailability(choices);
+ }
  sortFilterOptions(choices,descending=>sortTableByFilter(panel,descending));
+}
+function updateLedgerFilterControls(choices,title,selected,total){
+ const all=selected===null, allButton=choices.querySelector('.project-all');
+ allButton.classList.toggle('selected',all);
+ allButton.setAttribute('aria-pressed',String(all));
+ const panel=choices.closest('[popover]').id;
+ const label=panel==='kindPopover'&&selected?.size===1?[...selected][0]:title;
+ const digits=String(total).length;
+ for(const button of document.querySelectorAll(`[aria-controls="${panel}"]`)){
+  button.classList.toggle('is-filtered',!all);
+  let count=button.querySelector('.ledger-filter-count');
+  if(!count){
+   count=document.createElement('span');
+   count.className='ledger-filter-count';
+   button.replaceChildren(document.createTextNode(label),count,document.createTextNode(' ▾'));
+  }
+  button.firstChild.textContent=label;
+  count.style.inlineSize=digits+'ch';
+  count.textContent=all?'':String(selected.size);
+  button.setAttribute('aria-label',all?title+'筛选':`${title}筛选，已选 ${selected.size} 项`);
+ }
+}
+function updateUnmatchedOption(input,title,selected,total){
+ const choices=input.closest?.('.no-ledger-matches')?.closest('[data-ledger-filter]');
+ if(!choices)return false;
+ // No row with this value passes the other filters, so the current page is still valid.
+ updateLedgerFilterControls(choices,title,selected,total);
+ return true;
 }
 function showFilterTableSort(){
  const table=page==='/'||page==='/cars'?$('cars')?.closest('table'):document.querySelector('.vehicle-entries');
@@ -565,6 +611,7 @@ async function deleteLedgerSelection(){
  }
 }
 let vehicleDateAscending=false,vehicleSortColumn='date',vehicleAmountAscending=false;
+const ledgerPageSizes=[20,50,80,100];
 let vehiclePage=1,vehiclePageSize=20;
 function hasVehicleColor(car){
  return Boolean(car&&Object.hasOwn(vehicleColors,car.color));
@@ -584,9 +631,13 @@ function renderVehicleColorMarkers(entries){
   rows[index].cells[0].insertAdjacentHTML('afterbegin',marker);
  });
 }
-function renderVehicleEntries(keepPage=false){
- if(!keepPage)vehiclePage=1;
- const all=ledgerScope(),from=$('start').value,to=$('end').value;
+function ledgerOptionValue(entry,key){
+ if(key==='vehicle')return String(entry.car_id);
+ if(key==='project')return projectKey(entry);
+ if(key==='kind')return entry.kind;
+ return routeValue(entry,key);
+}
+function ledgerEntryMatcher(from,to,ignoredKey){
  const query=$('ledgerSearch')?.value.trim();
  const matchText=createTextMatcher(query||'');
  const vehicles=query?new Map(data.cars.map(car=>[car.id,{car,names:carDrivers(car).map(driver=>driver.name)}])):null;
@@ -598,9 +649,19 @@ function renderVehicleEntries(keepPage=false){
    entry.start_address,entry.start_address_detail,entry.end_address,entry.end_address_detail,entry.note
   ].join(' '),names);
  };
- const plates=filterTableSort?.panel==='ledgerVehiclePopover'?new Map(data.cars.map(car=>[car.id,vehicleLabel(car)])):null;
  const matchesAddressRoute=ledgerAddressMatcher();
- const rows=all.filter(e=>(page!=='/entries'||ledgerVehicleSelection===null||ledgerVehicleSelection.has(String(e.car_id)))&&(!from||e.date>=from)&&(!to||e.date<=to)&&(vehicleKindSelection===null||vehicleKindSelection.has(e.kind))&&(vehicleProjectSelection===null||vehicleProjectSelection.has(projectKey(e)))&&routeMatches(e)&&matchesAddressRoute(e)&&matchesSearch(e)).sort((a,b)=>{
+ const filters=[['kind',vehicleKindSelection],['project',vehicleProjectSelection]];
+ if(page==='/entries')filters.push(['vehicle',ledgerVehicleSelection]);
+ const active=filters.filter(([key,selected])=>key!==ignoredKey&&selected!==null);
+ return entry=>(!from||entry.date>=from)&&(!to||entry.date<=to)
+  &&active.every(([key,selected])=>selected.has(ledgerOptionValue(entry,key)))
+  &&routeMatches(entry,ignoredKey)&&matchesAddressRoute(entry)&&matchesSearch(entry);
+}
+function renderVehicleEntries(keepPage=false){
+ if(!keepPage)vehiclePage=1;
+ const all=ledgerScope(),from=$('start').value,to=$('end').value;
+ const plates=filterTableSort?.panel==='ledgerVehiclePopover'?new Map(data.cars.map(car=>[car.id,vehicleLabel(car)])):null;
+ const rows=all.filter(ledgerEntryMatcher(from,to)).sort((a,b)=>{
   if(vehicleSortColumn==='filter'&&filterTableSort){
    const difference=compareFilterLabels(ledgerFilterSortValue(a,plates),ledgerFilterSortValue(b,plates));
    return (filterTableSort.descending?-difference:difference)||b.date.localeCompare(a.date)||b.id-a.id;
@@ -634,6 +695,12 @@ function renderVehicleEntries(keepPage=false){
  }
  renderVehicleColorMarkers(pageRows);
  if(isAllLedger)applyLedgerColumnLayout();
+ for(const choices of document.querySelectorAll('[data-ledger-filter]')){
+  if(choices.closest('[popover]').matches(':popover-open')){
+   updateLedgerFilterAvailability(choices);
+   sortFilterOptions(choices);
+  }
+ }
  showFilterTableSort();
  refreshTables();
 }
@@ -770,17 +837,26 @@ function vehicleProjects(){const projects=new Map();ledgerScope().forEach(e=>pro
 function renderProjectFilters(){
  const choices=$('projectChoices');
  if(!choices)return;
- updateProjectHeader();
  const projects=vehicleProjects(),matchesText=createTextMatcher($('projectSearch').value);
  const matches=projects.filter(([,entry])=>matchesText(`${entry.category} ${entry.kind}`));
  const all=vehicleProjectSelection===null;
  choices.innerHTML=`<button type="button" class="project-all ${all?'selected':''}" aria-pressed="${all}" onclick="allVehicleProjects()">全部项目</button>`+
   matches.map(([key,e])=>`<label class="project-chip"><input type="checkbox" value="${esc(key)}" ${all||vehicleProjectSelection.has(key)?'checked':''} onchange="toggleVehicleProject(this)"><span>${esc(e.category)}<small>${esc(e.kind)}</small></span></label>`).join('');
- installFilterSort(choices);
+ installFilterSort(choices,'project');
+ updateProjectHeader(projects.length);
  if(!matches.length)choices.insertAdjacentHTML('beforeend',`<span class="help">${projects.length?'没有匹配的项目':'暂无可筛选项目'}</span>`);
 }
 function allVehicleProjects(){vehicleProjectSelection=vehicleProjectSelection===null?new Set():null;renderProjectFilters();renderVehicleEntries()}
-function toggleVehicleProject(input){if(vehicleProjectSelection===null)vehicleProjectSelection=new Set(vehicleProjects().map(([key])=>key));if(input.checked)vehicleProjectSelection.add(input.value);else vehicleProjectSelection.delete(input.value);if(vehicleProjectSelection.size===vehicleProjects().length)vehicleProjectSelection=null;renderProjectFilters();renderVehicleEntries()}
+function toggleVehicleProject(input){
+ const projects=vehicleProjects();
+ if(vehicleProjectSelection===null)vehicleProjectSelection=new Set(projects.map(([key])=>key));
+ if(input.checked)vehicleProjectSelection.add(input.value);
+ else vehicleProjectSelection.delete(input.value);
+ if(vehicleProjectSelection.size===projects.length)vehicleProjectSelection=null;
+ if(updateUnmatchedOption(input,'项目',vehicleProjectSelection,projects.length))return;
+ renderProjectFilters();
+ renderVehicleEntries();
+}
 
 function installProjectHeaderFilter(){
  const header=document.querySelector('.vehicle-entries th[data-column="project"]');
@@ -791,8 +867,11 @@ function installProjectHeaderFilter(){
  toolbar.insertAdjacentHTML('beforeend','<button class="project-header-button mobile-project-filter" onclick="openProjectFilter(this)" aria-haspopup="dialog" aria-expanded="false" aria-controls="projectPopover">项目 ▾</button>');
  $('projectPopover').addEventListener('toggle',e=>document.querySelectorAll('[aria-controls="projectPopover"]').forEach(b=>b.setAttribute('aria-expanded',String(e.newState==='open'))));
 }
-function updateProjectHeader(){const text=vehicleProjectSelection===null?'项目 ▾':`项目（${vehicleProjectSelection.size}） ▾`;document.querySelectorAll('[aria-controls="projectPopover"]').forEach(b=>{b.textContent=text;b.classList.toggle('is-filtered',vehicleProjectSelection!==null)})}
-function openProjectFilter(button){const panel=$('projectPopover');if(panel.matches(':popover-open')){panel.hidePopover();return}$('projectSearch').value='';renderProjectFilters();panel.showPopover();const rect=button.getBoundingClientRect();const width=panel.getBoundingClientRect().width;panel.style.left=Math.max(12,Math.min(rect.left,innerWidth-width-12))+'px';panel.style.top=Math.max(12,Math.min(rect.bottom+8,innerHeight-panel.getBoundingClientRect().height-12))+'px';$('projectSearch').focus()}
+function updateProjectHeader(total=vehicleProjects().length){
+ const choices=$('projectChoices');
+ if(choices)updateLedgerFilterControls(choices,'项目',vehicleProjectSelection,total);
+}
+function openProjectFilter(button){const panel=$('projectPopover');if(panel.matches(':popover-open')){panel.hidePopover();return}$('projectSearch').value='';panel.showPopover();renderProjectFilters();const rect=button.getBoundingClientRect();const width=panel.getBoundingClientRect().width;panel.style.left=Math.max(12,Math.min(rect.left,innerWidth-width-12))+'px';panel.style.top=Math.max(12,Math.min(rect.bottom+8,innerHeight-panel.getBoundingClientRect().height-12))+'px';$('projectSearch').focus()}
 
 function renderVehicleTotals(income,expense){
  let footer=$('vehicleTotals');if(!footer){document.querySelector('.vehicle-entries').closest('.scroll').insertAdjacentHTML('afterend','<div id="vehicleTotals" class="ledger-totals" aria-live="polite"></div>');footer=$('vehicleTotals')}
@@ -831,10 +910,12 @@ function installKindHeaderFilter(){
  document.querySelector('.vehicle-entries').closest('section').querySelector('.toolbar').insertAdjacentHTML('beforeend','<button class="project-header-button mobile-project-filter" onclick="openKindFilter(this)" aria-haspopup="dialog" aria-expanded="false" aria-controls="kindPopover">收支 ▾</button>');
  $('kindPopover').addEventListener('toggle',e=>document.querySelectorAll('[aria-controls="kindPopover"]').forEach(b=>b.setAttribute('aria-expanded',String(e.newState==='open'))));renderKindFilters();
 }
-function renderKindFilters(){if(!$('kindChoices'))return;const all=vehicleKindSelection===null;$('kindChoices').innerHTML=`<button class="project-all ${all?'selected':''}" aria-pressed="${all}" onclick="toggleAllKinds()">全部收支</button>`+['收入','支出'].map(kind=>`<label class="project-chip"><input type="checkbox" value="${kind}" ${all||vehicleKindSelection.has(kind)?'checked':''} onchange="toggleKind(this)"><span class="${kind==='收入'?'income':'expense'}">${kind}</span></label>`).join('');installFilterSort($('kindChoices'));document.querySelectorAll('[aria-controls="kindPopover"]').forEach(b=>{b.textContent=all?'收支 ▾':vehicleKindSelection.size?[...vehicleKindSelection].join('、')+' ▾':'收支（0） ▾';b.classList.toggle('is-filtered',!all)})}
+function renderKindFilters(){if(!$('kindChoices'))return;const all=vehicleKindSelection===null;$('kindChoices').innerHTML=`<button class="project-all ${all?'selected':''}" aria-pressed="${all}" onclick="toggleAllKinds()">全部收支</button>`+['收入','支出'].map(kind=>`<label class="project-chip"><input type="checkbox" value="${kind}" ${all||vehicleKindSelection.has(kind)?'checked':''} onchange="toggleKind(this)"><span class="${kind==='收入'?'income':'expense'}">${kind}</span></label>`).join('');installFilterSort($('kindChoices'),'kind');updateLedgerFilterControls($('kindChoices'),'收支',vehicleKindSelection,2)}
 function toggleAllKinds(){vehicleKindSelection=vehicleKindSelection===null?new Set():null;renderKindFilters();renderVehicleEntries()}
-function toggleKind(input){if(vehicleKindSelection===null)vehicleKindSelection=new Set(['收入','支出']);if(input.checked)vehicleKindSelection.add(input.value);else vehicleKindSelection.delete(input.value);if(vehicleKindSelection.size===2)vehicleKindSelection=null;renderKindFilters();renderVehicleEntries()}
-function openKindFilter(button){const panel=$('kindPopover');if(panel.matches(':popover-open')){panel.hidePopover();return}panel.showPopover();const r=button.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.left,innerWidth-panel.offsetWidth-12))+'px';panel.style.top=Math.max(12,Math.min(r.bottom+8,innerHeight-panel.offsetHeight-12))+'px'}
+function toggleKind(input){if(vehicleKindSelection===null)vehicleKindSelection=new Set(['收入','支出']);if(input.checked)vehicleKindSelection.add(input.value);else vehicleKindSelection.delete(input.value);if(vehicleKindSelection.size===2)vehicleKindSelection=null;
+ if(updateUnmatchedOption(input,'收支',vehicleKindSelection,2))return;
+ renderKindFilters();renderVehicleEntries()}
+function openKindFilter(button){const panel=$('kindPopover');if(panel.matches(':popover-open')){panel.hidePopover();return}panel.showPopover();renderKindFilters();const r=button.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.left,innerWidth-panel.offsetWidth-12))+'px';panel.style.top=Math.max(12,Math.min(r.bottom+8,innerHeight-panel.offsetHeight-12))+'px'}
 
 let calendarTarget=null,calendarYear=0,calendarMonth=0;
 function installLedgerCalendar(){
@@ -875,8 +956,8 @@ function routeValue(entry,side){
  return entry[side+'_address']||'';
 }
 function activeLedgerFilterKeys(){return page==='/entries'?allLedgerFilterKeys:singleVehicleFilterKeys}
-function routeMatches(entry){
- return activeLedgerFilterKeys().every(side=>vehicleRouteSelection[side]===null||vehicleRouteSelection[side].has(routeValue(entry,side)));
+function routeMatches(entry,ignoredKey){
+ return activeLedgerFilterKeys().every(key=>key===ignoredKey||vehicleRouteSelection[key]===null||vehicleRouteSelection[key].has(routeValue(entry,key)));
 }
 function vehicleRouteChoices(side){
  if(side==='invoiced')return ['是','否'];
@@ -907,15 +988,13 @@ function renderRouteFilters(side){
  const selected=vehicleRouteSelection[side],all=selected===null,title=ledgerFilterTitles[side];
  const blank=side==='note'?'（空白）':'无';
  const matchText=createTextMatcher($(side+'RouteSearch')?.value||'');
- const choices=vehicleRouteChoices(side).filter(value=>matchText(value||blank));
+ const values=vehicleRouteChoices(side);
+ const choices=values.filter(value=>matchText(value||blank));
  box.innerHTML=`<button class="project-all ${all?'selected':''}" aria-pressed="${all}" onclick="toggleAllRoutes('${side}')">全部${title}</button>`+
   choices.map(value=>`<label class="project-chip"><input type="checkbox" value="${esc(value)}" ${all||selected.has(value)?'checked':''} onchange="toggleRoute('${side}',this)"><span>${esc(value||blank)}</span></label>`).join('')+
   (!choices.length?`<p class="help">没有匹配的${title}</p>`:'');
- installFilterSort(box);
- document.querySelectorAll(`[aria-controls="${side}RoutePopover"]`).forEach(button=>{
-  button.textContent=all?title+' ▾':title+'（'+selected.size+'） ▾';
-  button.classList.toggle('is-filtered',!all);
- });
+ installFilterSort(box,side);
+ updateLedgerFilterControls(box,title,selected,values.length);
 }
 function toggleAllRoutes(side){vehicleRouteSelection[side]=vehicleRouteSelection[side]===null?new Set():null;renderRouteFilters(side);renderVehicleEntries()}
 function toggleRoute(side,input){
@@ -925,18 +1004,19 @@ function toggleRoute(side,input){
  if(input.checked)selected.add(input.value);
  else selected.delete(input.value);
  vehicleRouteSelection[side]=selected.size===choices.length?null:selected;
+ if(updateUnmatchedOption(input,ledgerFilterTitles[side],vehicleRouteSelection[side],choices.length))return;
  renderRouteFilters(side);
  renderVehicleEntries();
 }
-function openRouteFilter(button,side){const panel=$(side+'RoutePopover');if(panel.matches(':popover-open')){panel.hidePopover();return}renderRouteFilters(side);panel.showPopover();const r=button.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.left,innerWidth-panel.offsetWidth-12))+'px';panel.style.top=Math.max(12,Math.min(r.bottom+8,innerHeight-panel.offsetHeight-12))+'px'}
+function openRouteFilter(button,side){const panel=$(side+'RoutePopover');if(panel.matches(':popover-open')){panel.hidePopover();return}panel.showPopover();renderRouteFilters(side);const r=button.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.left,innerWidth-panel.offsetWidth-12))+'px';panel.style.top=Math.max(12,Math.min(r.bottom+8,innerHeight-panel.offsetHeight-12))+'px'}
 
 function renderVehiclePagination(total,pages){
  let panel=$('vehiclePagination');if(!panel){document.querySelector('.vehicle-entries').closest('.scroll').insertAdjacentHTML('afterend','<nav id="vehiclePagination" class="ledger-pagination" aria-label="收支明细分页"></nav>');panel=$('vehiclePagination')}
  const start=total?(vehiclePage-1)*vehiclePageSize+1:0,end=Math.min(total,vehiclePage*vehiclePageSize);
- panel.innerHTML=`<span class="muted">共 ${total} 条 · 当前 ${start}–${end} 条</span><label>每页 <select aria-label="每页条数" onchange="changeVehiclePageSize(this.value)">${[20,50,80].map(n=>`<option value="${n}" ${n===vehiclePageSize?'selected':''}>${n} 条</option>`).join('')}</select></label><div class="pagination-buttons"><button class="secondary" onclick="goVehiclePage(1)" ${vehiclePage===1?'disabled':''}>首页</button><button class="secondary" onclick="goVehiclePage(${vehiclePage-1})" ${vehiclePage===1?'disabled':''}>上一页</button><span aria-live="polite">${vehiclePage} / ${pages}</span><button class="secondary" onclick="goVehiclePage(${vehiclePage+1})" ${vehiclePage===pages?'disabled':''}>下一页</button><button class="secondary" onclick="goVehiclePage(${pages})" ${vehiclePage===pages?'disabled':''}>末页</button></div>`;
+ panel.innerHTML=`<span class="muted">共 ${total} 条 · 当前 ${start}–${end} 条</span><label>每页 <select aria-label="每页条数" onchange="changeVehiclePageSize(this.value)">${ledgerPageSizes.map(n=>`<option value="${n}" ${n===vehiclePageSize?'selected':''}>${n} 条</option>`).join('')}</select></label><div class="pagination-buttons"><button class="secondary" onclick="goVehiclePage(1)" ${vehiclePage===1?'disabled':''}>首页</button><button class="secondary" onclick="goVehiclePage(${vehiclePage-1})" ${vehiclePage===1?'disabled':''}>上一页</button><span aria-live="polite">${vehiclePage} / ${pages}</span><button class="secondary" onclick="goVehiclePage(${vehiclePage+1})" ${vehiclePage===pages?'disabled':''}>下一页</button><button class="secondary" onclick="goVehiclePage(${pages})" ${vehiclePage===pages?'disabled':''}>末页</button></div>`;
 }
 function goVehiclePage(page){vehiclePage=Math.max(1,Math.min(page,Math.max(1,Math.ceil(currentVehicleRows.length/vehiclePageSize))));renderVehicleEntries(true)}
-function changeVehiclePageSize(size){vehiclePageSize=[20,50,80].includes(Number(size))?Number(size):20;renderVehicleEntries()}
+function changeVehiclePageSize(size){vehiclePageSize=ledgerPageSizes.includes(Number(size))?Number(size):20;renderVehicleEntries()}
 function ledgerScope(){return detailId===null?data.entries:data.entries.filter(e=>e.car_id===detailId)}
 function renderAllLedger(keepPage=false){
  const from=$('start')?.value||'',to=$('end')?.value||'',carId=$('filter')?.value||'';
@@ -969,10 +1049,23 @@ function installLedgerVehicleFilter(){
  document.querySelector(page==='/entries'?'#ledger-section .toolbar':'#vehicle-list .toolbar').insertAdjacentHTML('beforeend','<button class="project-header-button mobile-project-filter" onclick="openLedgerVehicleFilter(this)" aria-haspopup="dialog" aria-expanded="false" aria-controls="ledgerVehiclePopover">车辆 ▾</button>');
  $('ledgerVehiclePopover').addEventListener('toggle',e=>document.querySelectorAll('[aria-controls="ledgerVehiclePopover"]').forEach(b=>b.setAttribute('aria-expanded',String(e.newState==='open'))));renderLedgerVehicleFilter();
 }
-function renderLedgerVehicleFilter(){if(!$('ledgerVehicleChoices'))return;const all=ledgerVehicleSelection===null,matchText=createTextMatcher($('ledgerVehicleSearch').value);const cars=ledgerVehicleChoices().filter(c=>matchText(vehicleLabel(c)));$('ledgerVehicleChoices').innerHTML=`<button class="project-all ${all?'selected':''}" aria-pressed="${all}" onclick="toggleAllLedgerVehicles()">全部车辆</button>`+cars.map(c=>`<label class="project-chip"><input type="checkbox" value="${c.id}" ${all||ledgerVehicleSelection.has(String(c.id))?'checked':''} onchange="toggleLedgerVehicle(this)"><span>${esc(vehicleLabel(c))}</span></label>`).join('')+(!cars.length?'<p class="help">没有匹配车辆</p>':'');installFilterSort($('ledgerVehicleChoices'));document.querySelectorAll('[aria-controls="ledgerVehiclePopover"]').forEach(b=>{const title=page==='/entries'?'车辆':'车牌';b.textContent=all?title+' ▾':`${title}（${ledgerVehicleSelection.size}） ▾`;b.classList.toggle('is-filtered',!all)})}
+function renderLedgerVehicleFilter(){if(!$('ledgerVehicleChoices'))return;const all=ledgerVehicleSelection===null,matchText=createTextMatcher($('ledgerVehicleSearch').value);const vehicles=ledgerVehicleChoices(),cars=vehicles.filter(c=>matchText(vehicleLabel(c)));$('ledgerVehicleChoices').innerHTML=`<button class="project-all ${all?'selected':''}" aria-pressed="${all}" onclick="toggleAllLedgerVehicles()">全部车辆</button>`+cars.map(c=>`<label class="project-chip"><input type="checkbox" value="${c.id}" ${all||ledgerVehicleSelection.has(String(c.id))?'checked':''} onchange="toggleLedgerVehicle(this)"><span>${esc(vehicleLabel(c))}</span></label>`).join('')+(!cars.length?'<p class="help">没有匹配车辆</p>':'');installFilterSort($('ledgerVehicleChoices'),page==='/entries'?'vehicle':null);if(page==='/entries'){
+  updateLedgerFilterControls($('ledgerVehicleChoices'),'车辆',ledgerVehicleSelection,vehicles.length);
+  return;
+ }
+ document.querySelectorAll('[aria-controls="ledgerVehiclePopover"]').forEach(b=>{const title='车牌';b.textContent=all?title+' ▾':`${title}（${ledgerVehicleSelection.size}） ▾`;b.classList.toggle('is-filtered',!all)})}
 function toggleAllLedgerVehicles(){ledgerVehicleSelection=ledgerVehicleSelection===null?new Set():null;renderLedgerVehicleFilter();if(page==='/entries')renderVehicleEntries();else render()}
-function toggleLedgerVehicle(input){let selected=ledgerVehicleSelection===null?new Set(ledgerVehicleChoices().map(c=>String(c.id))):ledgerVehicleSelection;if(input.checked)selected.add(input.value);else selected.delete(input.value);ledgerVehicleSelection=selected.size===ledgerVehicleChoices().length?null:selected;renderLedgerVehicleFilter();if(page==='/entries')renderVehicleEntries();else render()}
-function openLedgerVehicleFilter(button){const panel=$('ledgerVehiclePopover');if(panel.matches(':popover-open')){panel.hidePopover();return}panel.showPopover();let r=button.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.left,innerWidth-panel.offsetWidth-12))+'px';panel.style.top=Math.max(12,Math.min(r.bottom+8,innerHeight-panel.offsetHeight-12))+'px'}
+function toggleLedgerVehicle(input){
+ const vehicles=ledgerVehicleChoices();
+ const selected=ledgerVehicleSelection??new Set(vehicles.map(car=>String(car.id)));
+ if(input.checked)selected.add(input.value);
+ else selected.delete(input.value);
+ ledgerVehicleSelection=selected.size===vehicles.length?null:selected;
+ if(updateUnmatchedOption(input,'车辆',ledgerVehicleSelection,vehicles.length))return;
+ renderLedgerVehicleFilter();
+ if(page==='/entries')renderVehicleEntries();else render();
+}
+function openLedgerVehicleFilter(button){const panel=$('ledgerVehiclePopover');if(panel.matches(':popover-open')){panel.hidePopover();return}panel.showPopover();renderLedgerVehicleFilter();let r=button.getBoundingClientRect();panel.style.left=Math.max(12,Math.min(r.left,innerWidth-panel.offsetWidth-12))+'px';panel.style.top=Math.max(12,Math.min(r.bottom+8,innerHeight-panel.offsetHeight-12))+'px'}
 
 function vehicleDriverChoices(){return [{id:'unassigned',name:'未分配司机'},...(data.drivers||[]).map(driver=>({id:String(driver.id),name:driver.name,phone:driver.phone}))]}
 function installVehicleDriverFilter(){

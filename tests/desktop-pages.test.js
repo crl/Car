@@ -24,7 +24,7 @@ async function page(route,{admin=true,empty=false}={}){const dom=new JSDOM(html,
  w.createTextMatcher=createTextMatcher;w.service={request:async()=>({ok:true,json:async()=>structuredClone(data)}),call:async(cmd,args)=>{calls.push({cmd,args});return {cancelled:true}}};w.confirmDialog=async()=>true;w.alertDialog=async()=>{};
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'))};
  const matches=w.Element.prototype.matches;w.Element.prototype.matches=function(s){return s===':popover-open'?this.hasAttribute('data-open'):matches.call(this,s)};
- w.HTMLElement.prototype.showPopover=function(){this.setAttribute('data-open','')};w.HTMLElement.prototype.hidePopover=function(){this.removeAttribute('data-open')};
+ w.HTMLElement.prototype.showPopover=function(){this.setAttribute('data-open','');this.style.display='block'};w.HTMLElement.prototype.hidePopover=function(){this.removeAttribute('data-open');this.style.removeProperty('display')};
  await vm.runInContext('(async()=>{'+source+'})()',dom.getInternalVMContext());return {dom,w,calls,close:()=>w.close()};}
 test('guest search and repeated ledger loads do not refresh account status',async()=>{
  const h=await page('/cars',{admin:false});
@@ -912,6 +912,120 @@ test('vehicle income and expense counts follow dates and keep amount sorting ali
  }finally{h.close()}
 });
 
+test('both ledger pagers offer 100 entries and show the remaining entries on page two',async()=>{
+ for(const route of ['/entries','/cars/1']){
+  const h=await page(route),{w}=h,d=w.document,state=fixture();
+  try{
+   state.entries=Array.from({length:106},(_,i)=>({...state.entries[0],id:i+1,car_id:1}));
+   w.service.request=async()=>({ok:true,json:async()=>state});await w.load();
+   const selector=()=>d.querySelector('#vehiclePagination select');
+   assert.deepEqual([...selector().options].map(option=>option.value),['20','50','80','100']);
+   w.goVehiclePage(2);
+   selector().value='100';w.changeVehiclePageSize(selector().value);
+   assert.equal(selector().value,'100');
+   assert.equal(d.querySelectorAll('#vehicleEntries tr').length,100);
+   w.goVehiclePage(2);
+   assert.equal(d.querySelectorAll('#vehicleEntries tr').length,6);
+   assert.match(d.querySelector('#vehiclePagination').textContent,/当前 101–106 条/);
+  }finally{h.close()}
+ }
+});
+test('changing an unmatched project keeps page, batch selection and focused option until invoice criteria change',async()=>{
+ const h=await page('/entries'),{w}=h,d=w.document,state=fixture();
+ try{
+  for(const [i,entry] of state.entries.entries()){
+   Object.assign(entry,{kind:'支出',category:i<71?'司机工资':'办证费',invoiced:i<71?1:0});
+  }
+  w.service.request=async()=>({ok:true,json:async()=>state});await w.load();
+  w.toggleRoute('invoiced',{value:'否',checked:false});
+  w.goVehiclePage(2);
+  d.querySelector('#ledgerBatchToggle').click();
+  const selected=d.querySelector('#vehicleEntries .ledger-select input');selected.click();
+  const pageInfo=d.querySelector('#vehiclePagination').textContent;
+  const summary=d.querySelector('#subtotal').textContent;
+  const trigger=d.querySelector('th [aria-controls="projectPopover"]');
+  w.openProjectFilter(trigger);
+  const option=d.querySelector('#projectChoices .no-ledger-matches input');
+  option.focus();
+  for(const checked of [false,true,false]){
+   option.checked=checked;w.toggleVehicleProject(option);
+   assert.equal(d.querySelector('#vehiclePagination').textContent,pageInfo);
+   assert.equal(d.querySelector('#subtotal').textContent,summary);
+   assert.equal(selected.isConnected&&selected.checked,true);
+   assert.equal(d.activeElement,option);
+   assert.equal(d.querySelector('#projectChoices .project-all').getAttribute('aria-pressed'),String(checked));
+   assert.equal(trigger.classList.contains('is-filtered'),!checked);
+  }
+  w.toggleRoute('invoiced',{value:'否',checked:true});
+  assert.match(d.querySelector('#subtotal').textContent,/71 笔/);
+  assert.ok([...d.querySelectorAll('#vehicleEntries [data-column="project"]')].every(cell=>cell.textContent==='司机工资'));
+ }finally{h.close()}
+});
+test('ledger options group by other filters across pages and allow checking zero-match projects',async()=>{
+ const h=await page('/entries',{admin:false}),{w}=h,d=w.document,state=fixture();
+ try{
+  const rows=state.entries.slice(0,25);
+  for(const entry of rows)Object.assign(entry,{kind:'支出',category:'运费',invoiced:1,date:'2026-10-31',party:'客户'});
+  Object.assign(rows[0],{category:'办公费',date:'2026-10-01'});
+  Object.assign(rows[1],{category:'充电费',invoiced:0,car_id:2,party:'油站',note:'未结清'});
+  Object.assign(rows[2],{category:'保险费',invoiced:0});
+  state.entries=rows;
+  w.service.request=async()=>({ok:true,json:async()=>state});await w.load();
+  const trigger=id=>d.querySelector('th [aria-controls="'+id+'"]');
+  const groups=id=>[...d.querySelectorAll('#'+id+' .project-chip')].map(chip=>[
+   chip.querySelector('span').firstChild.textContent,chip.classList.contains('no-ledger-matches')
+  ]);
+  w.toggleAllRoutes('invoiced');w.toggleRoute('invoiced',{value:'是',checked:true});
+  w.openProjectFilter(trigger('projectPopover'));
+  assert.ok(![...d.querySelectorAll('#vehicleEntries [data-column="project"]')].some(cell=>cell.textContent==='办公费'));
+  assert.deepEqual(groups('projectChoices'),[['办公费',false],['运费',false],['保险费',true],['充电费',true]]);
+  const projectToggle=d.querySelector('#projectPopover .filter-option-sort');projectToggle.click();
+  assert.deepEqual(groups('projectChoices'),[['运费',false],['办公费',false],['充电费',true],['保险费',true]]);
+  const search=d.querySelector('#projectSearch');search.value='fei';search.dispatchEvent(new w.Event('input'));
+  assert.deepEqual(groups('projectChoices'),[['运费',false],['办公费',false],['充电费',true],['保险费',true]]);
+  const project=name=>[...d.querySelectorAll('#projectChoices input')].find(input=>JSON.parse(input.value)[1]===name);
+  assert.equal(project('充电费').checked,true);
+  w.toggleVehicleProject({value:project('充电费').value,checked:false});
+  assert.equal(project('充电费').checked,false);
+  assert.equal(project('充电费').disabled,false);
+  w.toggleVehicleProject({value:project('充电费').value,checked:true});
+  assert.equal(project('充电费').checked,true);
+  w.allVehicleProjects();w.toggleVehicleProject({value:project('办公费').value,checked:true});
+  assert.equal(project('运费').checked,false);
+  assert.deepEqual(groups('projectChoices')[0],['运费',false]);
+  w.openLedgerVehicleFilter(trigger('ledgerVehiclePopover'));
+  assert.deepEqual(groups('ledgerVehicleChoices'),[['测试001',false],['测试002',true]]);
+  w.openKindFilter(trigger('kindPopover'));
+  assert.deepEqual(groups('kindChoices'),[['支出',false],['收入',true]]);
+  for(const [side,value] of [['party','油站'],['note','未结清'],['invoiced','否']]){
+   w.openRouteFilter(trigger(side+'RoutePopover'),side);
+   assert.ok(groups(side+'RouteChoices').some(([text,missing])=>text===value&&missing));
+  }
+  w.clearFilters();
+  assert.ok(groups('projectChoices').every(([,missing])=>!missing));
+  d.querySelector('#start').value='2026-10-15';d.querySelector('#ledgerSearch').value='油站';w.renderVehicleEntries();
+  assert.deepEqual(groups('projectChoices').filter(([,missing])=>!missing),[['充电费',false]]);
+  assert.deepEqual(groups('invoicedRouteChoices'),[['否',false],['是',true]]);
+ }finally{h.close()}
+});
+test('single-vehicle start and end options constrain each other independently',async()=>{
+ const h=await page('/cars/1'),{w}=h,d=w.document,state=fixture();
+ try{
+  state.entries=state.entries.slice(0,4);
+  for(const [i,[start,end,car]] of [['上海','杭州',1],['上海','宁波',1],['苏州','南京',1],['苏州','杭州',2]].entries()){
+   Object.assign(state.entries[i],{start_address:start,end_address:end,car_id:car});
+  }
+  w.service.request=async()=>({ok:true,json:async()=>state});await w.load();
+  const available=side=>[...d.querySelectorAll('#'+side+'RouteChoices .project-chip:not(.no-ledger-matches) input')].map(el=>el.value);
+  w.toggleAllRoutes('end');w.toggleRoute('end',{checked:true,value:'杭州'});
+  for(const side of ['start','end'])w.openRouteFilter(d.querySelector('th [aria-controls="'+side+'RoutePopover"]'),side);
+  assert.deepEqual(available('start'),['上海']);
+  assert.deepEqual(available('end').sort(),['杭州','宁波','南京'].sort());
+  w.toggleAllRoutes('start');w.toggleRoute('start',{checked:true,value:'苏州'});
+  assert.deepEqual(available('end'),['南京']);
+  assert.deepEqual(available('start'),['上海']);
+ }finally{h.close()}
+});
 test('filter option order is local and survives search and reopening',async()=>{
  const h=await page('/entries'),w=h.w,d=w.document;
  try{

@@ -281,3 +281,29 @@ body:not(.guest-mode) #accountButton:not([data-account-pending]) #accountAvatar{
 .column-choice input{margin:0;accent-color:var(--primary)}
 .column-grip{padding:4px 6px;cursor:grab;touch-action:none;user-select:none;color:var(--muted)}
 .column-reset{display:block;margin-left:auto}
+
+.ledger-pagination select{
+ min-width:86px;padding:6px 10px;border:1px solid #d8cbea;border-radius:9px;
+ background:#fff;color:var(--ink);font-weight:550;font-variant-numeric:tabular-nums;cursor:pointer;
+}
+.ledger-pagination select:is(:hover,:focus-visible,:open){border-color:var(--primary)}
+.ledger-pagination select:focus-visible{outline:2px solid #d6c6f6;outline-offset:2px}
+@supports (appearance:base-select){
+ .ledger-pagination select,.ledger-pagination select::picker(select){appearance:base-select}
+ .ledger-pagination select{align-items:center;gap:10px}
+ .ledger-pagination select::picker-icon{color:var(--primary);font-size:11px}
+ .ledger-pagination select::picker(select){
+  min-width:104px;margin-block:4px;padding:4px;border:1px solid var(--line);border-radius:10px;
+  background:#fff;box-shadow:0 6px 18px #42306624;color:var(--ink);
+ }
+ .ledger-pagination option{display:flex;align-items:center;justify-content:space-between;padding:7px 9px;border-radius:6px;font-size:13px;cursor:pointer}
+ .ledger-pagination option:checked{background:var(--primary-soft);color:var(--primary);font-weight:600}
+ .ledger-pagination option:is(:hover,:focus-visible){background:#f3effa;outline:1px solid #d8c9ef;outline-offset:-1px}
+ .ledger-pagination option::checkmark{order:1;color:var(--primary)}
+}
+.project-header-button:has(>.ledger-filter-count){gap:0}
+.ledger-filter-count{flex:none;margin-inline:2px;font-variant-numeric:tabular-nums;text-align:center}
+.route-filter-choices[data-ledger-filter]>.project-all{position:sticky;top:0;z-index:1}
+.project-chip.no-ledger-matches,.project-chip.no-ledger-matches:has(input:checked){background:#f3f3f5;border-color:#dedee3;color:#696974}
+.project-chip.no-ledger-matches :is(span,small){color:inherit}
+.project-chip.no-ledger-matches input{accent-color:#737380}

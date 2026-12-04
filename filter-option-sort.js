@@ -34,6 +34,9 @@ export function sortFilterOptions(choices, onSort) {
 
   const options = [...choices.querySelectorAll(':scope > .project-chip')];
   const label = option => option.querySelector('span').firstChild?.textContent.trim() || '';
-  options.sort((a, b) => (descending ? -1 : 1) * compareFilterLabels(label(a), label(b)));
+  options.sort((a, b) => {
+    const group = Number(a.classList.contains('no-ledger-matches')) - Number(b.classList.contains('no-ledger-matches'));
+    return group || (descending ? -1 : 1) * compareFilterLabels(label(a), label(b));
+  });
   choices.append(...options);
 }
