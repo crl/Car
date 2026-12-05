@@ -217,7 +217,10 @@ function mountRoute(hash){
  installVehicleOverviewDates();
  if(page==='/'||page==='/cars'){installLedgerVehicleFilter();installVehicleDriverFilter()}
 }
+let ledgerDateStart='',ledgerDateEnd='';
 function navigateWorkspace(hash){
+ if($('start'))ledgerDateStart=$('start').value;
+ if($('end'))ledgerDateEnd=$('end').value;
  applyLedgerColumnLayout=null;
  filterTableSort=null;
  ledgerBatchMode=false;
@@ -244,6 +247,12 @@ function navigateWorkspace(hash){
  document.querySelector('.workspace').innerHTML=workspaceTemplate;
  mountRoute(hash);
  renderLoadedRoute();
+ if($('start')&&$('end')&&($('start').value!==ledgerDateStart||$('end').value!==ledgerDateEnd)){
+  $('start').value=ledgerDateStart;
+  $('end').value=ledgerDateEnd;
+  if(detailId===null&&page!=='/entries')render();
+  else renderVehicleEntries();
+ }
  if(source)source.restore();
  else if(document.scrollingElement)document.scrollingElement.scrollTop=0;
 }
@@ -667,6 +676,23 @@ function ledgerEntryMatcher(from,to,ignoredKey){
   &&active.every(([key,selected])=>selected.has(ledgerOptionValue(entry,key)))
   &&routeMatches(entry,ignoredKey)&&matchesAddressRoute(entry)&&matchesSearch(entry);
 }
+function summaryDateRows(){
+ const from=$('start')?.value||'',to=$('end')?.value||'';
+ const rows=ledgerScope();
+ if((!from&&!to)||(from&&to&&from>to))return rows;
+ return rows.filter(entry=>(!from||entry.date>=from)&&(!to||entry.date<=to));
+}
+function syncDatedSummary(){
+ const from=$('start')?.value||'',to=$('end')?.value||'';
+ const active=Boolean(from||to)&&!(from&&to&&from>to);
+ const rows=summaryDateRows();
+ const income=sum(rows,'收入'),expense=sum(rows,'支出');
+ const labels=[active?'期间收入':'累计收入',active?'期间支出':'累计支出','收支差额'];
+ const values=[income,expense,income-expense].map(value=>'¥ '+money(value));
+ const cards=page==='/entries'?[...document.querySelectorAll('#stats .stat')].slice(1):(detailId!==null?[...document.querySelectorAll('.detail-stats .stat')]:[]);
+ if(cards.length<3)return;
+ cards.forEach((card,index)=>{card.querySelector('.muted').textContent=labels[index];card.querySelector('strong').textContent=values[index]});
+}
 function renderVehicleEntries(keepPage=false){
  if(!keepPage)vehiclePage=1;
  const all=ledgerScope(),from=$('start').value,to=$('end').value;
@@ -713,6 +739,8 @@ function renderVehicleEntries(keepPage=false){
  }
  showFilterTableSort();
  refreshTables();
+ syncDatedSummary();
+ colorBalances();
 }
 
 let regionSelection=null,regionContext=null,regionRequest=0;
@@ -955,8 +983,9 @@ function renderCustomAddressRows(){
 function colorBalances(){
  const apply=(el,value)=>{if(!el)return;el.style.color=value>0?'#148365':value<0?'#bf6630':'var(--muted)'};
  const car=data.cars.find(c=>c.id===detailId);
- if(detailId!==null&&car){const rows=ledgerScope();apply(document.querySelector('.detail-stats .stat:last-child strong'),sum(rows,'收入')-sum(rows,'支出'))}
- else if(page==='/'||page==='/cars'||page==='/entries'){apply(document.querySelector('#stats .stat:last-child strong'),sum(vehicleOverviewEntries(),'收入')-sum(vehicleOverviewEntries(),'支出'));document.querySelectorAll('#cars tr').forEach(tr=>{if(tr.cells.length<7)return;const value=Number(tr.cells[5].textContent.replace(/,/g,''));apply(tr.cells[5],value)})}
+ if(detailId!==null&&car){const rows=summaryDateRows();apply(document.querySelector('.detail-stats .stat:last-child strong'),sum(rows,'收入')-sum(rows,'支出'))}
+ else if(page==='/'||page==='/cars'){apply(document.querySelector('#stats .stat:last-child strong'),sum(vehicleOverviewEntries(),'收入')-sum(vehicleOverviewEntries(),'支出'));document.querySelectorAll('#cars tr').forEach(tr=>{if(tr.cells.length<7)return;const value=Number(tr.cells[5].textContent.replace(/,/g,''));apply(tr.cells[5],value)})}
+ else if(page==='/entries'){const rows=summaryDateRows();apply(document.querySelector('#stats .stat:last-child strong'),sum(rows,'收入')-sum(rows,'支出'))}
 }
 const balanceRender=render;render=function(){balanceRender();colorBalances()};
 const balanceDetailRender=renderVehicleDetail;renderVehicleDetail=function(){balanceDetailRender();colorBalances()};
@@ -1304,8 +1333,8 @@ async function openSiteSettings(){
 }
 function setStorageBusy(busy){storageBusy=busy;$('downloadBackup').disabled=busy;$('restoreBackup').disabled=busy}
 async function downloadLedgerBackup(){await nativeStorage('backup_ledger')}
-async function restoreLedgerBackup(){await nativeStorage('restore_ledger')}
-async function nativeStorage(command){if(storageBusy)return;setStorageBusy(true);try{const result=await service.call(command);$('settingsMessage').textContent=result.cancelled?'已取消':('操作成功：'+result.path+(result.safety_backup?' · 原账本备份：'+result.safety_backup:''));if(!result.cancelled&&command==='restore_ledger'){vehicleProjectSelection=null;vehicleKindSelection=null;ledgerVehicleSelection=null;vehicleDriverSelection=null;clearLedgerColumnFilters();await load()}}catch(e){$('settingsMessage').textContent=String(e)}finally{setStorageBusy(false)}}
+async function restoreLedgerBackup(){if(!await confirmDialog('还原将替换当前车辆、账目、类型和常用地区。系统会先校验文件，并备份当前账本。确定继续？'))return;await nativeStorage('restore_ledger')}
+async function nativeStorage(command){if(storageBusy)return;const action=command==='restore_ledger'?'还原':'备份';setStorageBusy(true);try{const result=await service.call(command);if(result.cancelled){$('settingsMessage').textContent='已取消';return}const detail=result.path+(result.safety_backup?' · 原账本备份：'+result.safety_backup:'');$('settingsMessage').textContent=action+'成功：'+detail;if(command==='restore_ledger'){vehicleProjectSelection=null;vehicleKindSelection=null;ledgerVehicleSelection=null;vehicleDriverSelection=null;clearLedgerColumnFilters();await load()}await alertDialog(action+'成功：'+detail)}catch(e){const message=String(e);$('settingsMessage').textContent=message;await alertDialog(action+'失败：'+message)}finally{setStorageBusy(false)}}
 $('settingsModal').addEventListener('cancel',e=>{if(storageBusy)e.preventDefault()});
 $('settingsModal').addEventListener('close',()=>{
  clearInterval(lanTimer);

@@ -26,6 +26,8 @@ mod freight;
 mod pickup;
 #[path = "excel_import/transfer_fee.rs"]
 mod transfer_fee;
+#[path = "excel_import/wash_fee.rs"]
+mod wash_fee;
 
 type Workbook = Xlsx<BufReader<File>>;
 
@@ -97,6 +99,9 @@ fn builtin_importers() -> &'static ImportRegistry {
         registry
             .register("ETC费用", etc_fee::EtcFeeImporter)
             .expect("unique ETC fee importer");
+        registry
+            .register("洗车费", wash_fee::WashFeeImporter)
+            .expect("unique wash fee importer");
         registry
     })
 }

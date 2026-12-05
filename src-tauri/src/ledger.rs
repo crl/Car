@@ -285,6 +285,13 @@ impl Ledger {
                 CREATE INDEX IF NOT EXISTS excel_etc_fee_sources_sheet ON excel_etc_fee_sources(file_stem,sheet);",
             ).map_err(err)?;
             conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS excel_wash_fee_sources(
+                    file_stem TEXT NOT NULL, sheet TEXT NOT NULL, fingerprint TEXT NOT NULL,
+                    entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS excel_wash_fee_sources_sheet ON excel_wash_fee_sources(file_stem,sheet);",
+            ).map_err(err)?;
+            conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS excel_transfer_fee_sources(
                     dispatch_number TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL,
                     entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE
@@ -356,6 +363,10 @@ impl Ledger {
             }
             if conn.execute("INSERT OR IGNORE INTO settings VALUES('etc_fee_seeded')", []).map_err(err)? > 0 {
                 conn.execute("INSERT OR IGNORE INTO categories(kind,name) VALUES('支出','ETC费用')", [])
+                    .map_err(err)?;
+            }
+            if conn.execute("INSERT OR IGNORE INTO settings VALUES('wash_fee_seeded')", []).map_err(err)? > 0 {
+                conn.execute("INSERT OR IGNORE INTO categories(kind,name) VALUES('支出','洗车费')", [])
                     .map_err(err)?;
             }
             tx.commit().map_err(err)?;
@@ -892,6 +903,34 @@ mod regression_tests {
         assert!(active(&ledger).unwrap());
         assert!(ledger.conn.prepare("SELECT file_stem,sheet,fingerprint,entry_id FROM excel_etc_fee_sources").is_ok());
         ledger.conn.execute("UPDATE categories SET active=0 WHERE kind='支出' AND name='ETC费用'", []).unwrap();
+        drop(ledger);
+        assert!(!active(&Ledger::open(&path).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn wash_fee_migration_seeds_new_and_existing_ledgers_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger.db");
+        let active = |ledger: &Ledger| -> rusqlite::Result<bool> {
+            ledger.conn.query_row(
+                "SELECT active FROM categories WHERE kind='支出' AND name='洗车费'",
+                [],
+                |row| row.get(0),
+            )
+        };
+        let ledger = Ledger::open(&path).unwrap();
+        assert!(active(&ledger).unwrap());
+        ledger.conn.execute_batch(
+            "DELETE FROM settings WHERE key='wash_fee_seeded';
+             DELETE FROM categories WHERE kind='支出' AND name='洗车费';
+             DROP TABLE excel_wash_fee_sources;",
+        ).unwrap();
+        drop(ledger);
+
+        let ledger = Ledger::open(&path).unwrap();
+        assert!(active(&ledger).unwrap());
+        assert!(ledger.conn.prepare("SELECT file_stem,sheet,fingerprint,entry_id FROM excel_wash_fee_sources").is_ok());
+        ledger.conn.execute("UPDATE categories SET active=0 WHERE kind='支出' AND name='洗车费'", []).unwrap();
         drop(ledger);
         assert!(!active(&Ledger::open(&path).unwrap()).unwrap());
     }

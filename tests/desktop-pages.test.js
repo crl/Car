@@ -1036,6 +1036,52 @@ test('ledger search combines vehicle and entry fields and restores on return',as
  }finally{h.close()}
 });
 
+test('date filter updates the summary cards and leaves other filters to the list',async()=>{
+ for(const route of ['/entries','/cars/1']){
+  const h=await page(route),w=h.w,d=w.document;
+  try{
+   const cards=()=>[...d.querySelectorAll(route==='/entries'?'#stats .stat':'.detail-stats .stat')];
+   const text=()=>cards().map(card=>card.textContent).join(' ');
+   const balance=()=>cards().at(-1).querySelector('strong');
+   assert.match(text(),/累计收入/);
+   assert.match(text(),/累计支出/);
+   assert.match(text(),route==='/entries'?/¥ 4,100\.00/:/¥ 4,000\.00/);
+   assert.match(text(),/¥ 4,000\.00/);
+   if(route==='/entries'){
+    assert.match(cards()[0].textContent,/2 台/);
+    assert.equal(balance().style.color,'rgb(20, 131, 101)');
+   }
+   d.querySelector('#start').value='2026-10-25';
+   d.querySelector('#end').value='2026-10-25';
+   w.renderVehicleEntries();
+   assert.match(text(),/期间收入/);
+   assert.match(text(),/期间支出/);
+   assert.match(text(),/¥ 600\.00/);
+   assert.equal((text().match(/¥ 600\.00/g)||[]).length,2);
+   assert.match(cards().at(-1).textContent,/¥ 0\.00/);
+   assert.equal(balance().style.color,'var(--muted)');
+   if(route==='/entries'){
+    assert.match(cards()[0].textContent,/2 台/);
+    d.querySelector('#ledgerSearch').value='不存在的账目';
+    d.querySelector('#ledgerSearch').dispatchEvent(new w.Event('input'));
+    assert.match(d.querySelector('#subtotal').textContent,/0 笔/);
+    assert.match(text(),/¥ 600\.00/);
+    assert.equal((text().match(/¥ 600\.00/g)||[]).length,2);
+   }
+   d.querySelector('#start').value='2026-10-31';
+   d.querySelector('#end').value='2026-10-25';
+   w.renderVehicleEntries();
+   assert.match(text(),/累计收入/);
+   assert.match(text(),route==='/entries'?/¥ 4,100\.00/:/¥ 4,000\.00/);
+   w.clearFilters();
+   assert.match(text(),/累计收入/);
+   assert.match(text(),/累计支出/);
+   assert.match(text(),route==='/entries'?/¥ 4,100\.00/:/¥ 4,000\.00/);
+   if(route==='/entries')assert.equal(balance().style.color,'rgb(20, 131, 101)');
+  }finally{h.close()}
+ }
+});
+
 
 test('vehicle income and expense counts follow dates and keep amount sorting aligned',async()=>{
  const h=await page('/cars'),w=h.w,d=w.document;
@@ -1347,6 +1393,26 @@ test('vehicle color applies to both ledger layouts and stays left of selection',
   assert.equal(d.querySelector('[name=color]:checked').value,'');
   await w.requestClose();
   w.navigateWorkspace('#/entries');
+  assert.equal(d.querySelector('#start').value,'');
+  assert.equal(d.querySelector('#end').value,'');
+  d.querySelector('#start').value='2026-11-01';
+  d.querySelector('#end').value='2026-10-31';
+  w.renderVehicleEntries();
+  w.navigateWorkspace('#/cars');
+  assert.equal(d.querySelector('#start').value,'2026-11-01');
+  assert.equal(d.querySelector('#end').value,'2026-10-31');
+  assert.match(d.querySelector('#vehicleOverviewSubtotal').textContent,/开始日期不能晚于结束日期/);
+  d.querySelector('#end').value='2026-11-30';
+  w.render();
+  w.navigateWorkspace('#/entries');
+  assert.equal(d.querySelector('#start').value,'2026-11-01');
+  assert.equal(d.querySelector('#end').value,'2026-11-30');
+  assert.match(d.querySelector('#stats').textContent,/期间收入/);
+  w.clearFilters();
+  w.navigateWorkspace('#/cars');
+  assert.equal(d.querySelector('#start').value,'');
+  assert.equal(d.querySelector('#end').value,'');
+  w.navigateWorkspace('#/entries');
   const markers=()=>[...d.querySelectorAll('#vehicleEntries .vehicle-row-marker')];
   assert.equal(markers().length,2);
   assert.ok(markers().every(marker=>marker.dataset.color==='purple'&&marker.title==='备注'));
@@ -1393,4 +1459,29 @@ test('category name headers sort each list independently and preserve filtered r
   assert.deepEqual(names(1), ['油费','材料费','保险费']);
   assert.equal(group(0).querySelector('th').getAttribute('aria-sort'), 'ascending');
  } finally { h.close(); }
+});
+
+test('restore confirmation uses the page dialog and skips the backup picker when cancelled',async()=>{
+ const h=await page('/cars');
+ try{
+  const {w}=h;
+  let message='';
+  w.confirmDialog=async text=>{message=text;return false};
+  await w.restoreLedgerBackup();
+  assert.match(message,/还原将替换当前车辆、账目、类型和常用地区/);
+  assert.equal(h.calls.some(call=>call.cmd==='restore_ledger'),false);
+  const alerts=[];
+  w.alertDialog=async text=>{alerts.push(text)};
+  w.confirmDialog=async()=>true;
+  w.service.call=async cmd=>{h.calls.push({cmd});return {cancelled:true}};
+  await w.restoreLedgerBackup();
+  assert.equal(h.calls.filter(call=>call.cmd==='restore_ledger').length,1);
+  assert.deepEqual(alerts,[]);
+  w.service.call=async cmd=>{h.calls.push({cmd});return {cancelled:false,path:'D:\\backup.db',safety_backup:'D:\\safety.db'}};
+  await w.restoreLedgerBackup();
+  assert.match(alerts.at(-1),/还原成功：D:\\backup\.db · 原账本备份：D:\\safety\.db/);
+  w.service.call=async cmd=>{h.calls.push({cmd});throw Error('备份文件无法读取')};
+  await w.restoreLedgerBackup();
+  assert.match(alerts.at(-1),/还原失败：Error: 备份文件无法读取/);
+ }finally{h.close()}
 });

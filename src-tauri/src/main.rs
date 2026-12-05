@@ -18,7 +18,7 @@ use std::{
 };
 use subtle::ConstantTimeEq;
 use tauri::{Emitter, Manager};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::DialogExt;
 
 struct DesktopState {
     path: PathBuf,
@@ -279,7 +279,6 @@ async fn restore_ledger(
  let Some(file)=app.dialog().file().add_filter("SQLite 账本备份",&["db","sqlite","sqlite3"]).blocking_pick_file() else{return Ok(json!({"cancelled":true}))};
  let source=picked_path(file)?;
  if same_path(&source,&s.path){return Err("此文件就是当前账本，请选择其他备份文件".into())}
- if !app.dialog().message("还原将替换当前车辆、账目、类型和常用地区。系统会先校验文件，并备份当前账本。确定继续？").title("还原账本").kind(MessageDialogKind::Warning).buttons(MessageDialogButtons::OkCancelCustom("还原".into(),"取消".into())).blocking_show(){return Ok(json!({"cancelled":true}))}
  let safety=ledger::Ledger::open(&s.path)?.restore_from(&source)?;
  Ok(json!({"cancelled":false,"path":s.path,"safety_backup":safety}))
 }).await
