@@ -124,10 +124,17 @@ dialog{background:#fff;color:var(--ink);border-radius:18px;box-shadow:0 24px 90p
 @media(max-width:700px){nav{flex-wrap:wrap}nav a{justify-content:center;gap:6px;padding:8px;flex:1 1 40%}.nav-icon{width:17px;height:17px;flex-basis:17px}.stat strong{font-size:22px}.detail-stats{grid-template-columns:1fr 1fr}.toolbar input{min-width:0}.route-section-heading{flex-wrap:wrap}.ledger-totals{grid-template-columns:minmax(0,1fr)}.ledger-totals>div:not(.totals-label){min-width:0}.detail-stats .stat:last-child{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 /* Edge-to-edge lists; toolbars and totals retain their own comfortable inset. */
-main section:has(>table),main section:has(>.scroll>table){--list-inset:22px;padding-left:0;padding-right:0;overflow:hidden}
-main section:has(>table)>:not(table):not(.scroll),main section:has(>.scroll>table)>:not(table):not(.scroll){margin-left:var(--list-inset);margin-right:var(--list-inset)}
+main section:has(>table),main section:has(>.scroll>table),main section.address-switch{--list-inset:22px;padding-left:0;padding-right:0;overflow:hidden}
+main section.address-switch{padding-top:0}
+main section:has(>table)>:not(table):not(.scroll),main section:has(>.scroll>table)>:not(table):not(.scroll),main section.address-switch .address-tab-panel>:not(table){margin-left:var(--list-inset);margin-right:var(--list-inset)}
+.address-tablist{display:flex;align-items:flex-end;gap:6px;margin:0;padding:10px var(--list-inset) 0;background:#f3eef9;border-bottom:1px solid var(--line)}
+.address-tablist button{position:relative;background:#e7e0f4;color:#74688a;border:1px solid #ddd3ee;border-bottom:0;border-radius:12px 12px 0 0;box-shadow:none;min-height:34px;margin-bottom:-1px;padding:7px 16px 6px;font-size:15px;font-weight:650}
+.address-tablist button:hover{background:#efeaf8;box-shadow:none;filter:none}
+.address-tablist button[aria-selected="true"]{background:#fff;color:var(--ink);border-color:var(--line);min-height:42px;padding-top:11px;z-index:1}
+.address-tablist button[aria-selected="true"]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:#fff}
+.address-tab-panel>.toolbar{margin-top:14px}
 main section>.scroll{margin-left:0;margin-right:0}
-@media(max-width:700px){main section:has(>table),main section:has(>.scroll>table){--list-inset:16px}main section>table tr,main section>.scroll>table tr{margin-left:0;margin-right:0;border-left:0;border-right:0;border-radius:0;padding-left:16px;padding-right:16px}}
+@media(max-width:700px){main section:has(>table),main section:has(>.scroll>table),main section.address-switch{--list-inset:16px}.address-tablist{flex-basis:100%}main section>table tr,main section>.scroll>table tr,main section.address-switch table tr{margin-left:0;margin-right:0;border-left:0;border-right:0;border-radius:0;padding-left:16px;padding-right:16px}}
 /* Filter subtotal aligns with the full-width list surface. */
 main section:has(>table)>#subtotal,main section:has(>.scroll>table)>:is(#subtotal,#vehicleOverviewSubtotal){margin-left:0;margin-right:0;border-radius:0}
 

@@ -516,6 +516,20 @@ test('route suggestions overlay the form below their search input',async()=>{
 });
 
 
+test('an empty driver list leaves the table blank',async()=>{
+ const h=await page('/drivers'),w=h.w,d=w.document,state=fixture();
+ try{
+  state.drivers=[];
+  w.service.request=async()=>({ok:true,json:async()=>state});
+  await w.load();
+  assert.equal(d.querySelector('#driverRows').textContent,'');
+  assert.doesNotMatch(d.querySelector('main').textContent,/暂无司机/);
+  d.querySelector('#driverSearch').value='张';
+  w.renderDriverRows();
+  assert.match(d.querySelector('#driverRows').textContent,/没有匹配的司机/);
+ }finally{h.close()}
+});
+
 test('drivers page profile form retains input after a failed save',async()=>{
  const h=await page('/drivers'),w=h.w,d=w.document;
  try{
@@ -680,6 +694,28 @@ test('driver header filter includes unassigned and updates rows totals export an
   w.toggleAllVehicleDrivers();w.toggleVehicleDriver({value:'unassigned',checked:true});
   assert.equal(d.querySelector('#cars tr a').textContent,'测试002');
   await w.exportVehicleOverview();assert.equal(h.calls.at(-1).args.ids.length,1);
+ }finally{h.close()}
+});
+
+test('address lists switch by tab and keep both searches',async()=>{
+ const h=await page('/addresses'),w=h.w,d=w.document;
+ try{
+  assert.equal(d.querySelector('#commonAddressPanel').hidden,false);
+  assert.equal(d.querySelector('#customAddressPanel').hidden,true);
+  assert.equal(d.querySelector('#commonAddressTab').getAttribute('aria-selected'),'true');
+  d.querySelector('#addressSearch').value='汕尾';
+  d.querySelector('#customAddressSearch').value='枣庄';
+  const press=selector=>{const button=d.querySelector(selector);w.eval(button.getAttribute('onclick'))};
+  press('#customAddressTab');
+  assert.equal(d.querySelector('#commonAddressPanel').hidden,true);
+  assert.equal(d.querySelector('#customAddressPanel').hidden,false);
+  assert.equal(d.querySelector('#customAddressTab').getAttribute('aria-selected'),'true');
+  assert.equal(d.querySelector('#addressSearch').value,'汕尾');
+  assert.equal(d.querySelector('#customAddressSearch').value,'枣庄');
+  press('#commonAddressTab');
+  assert.equal(d.querySelector('#commonAddressPanel').hidden,false);
+  assert.equal(d.querySelector('#addressSearch').value,'汕尾');
+  assert.equal(d.querySelector('#customAddressSearch').value,'枣庄');
  }finally{h.close()}
 });
 
