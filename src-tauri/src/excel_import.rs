@@ -24,6 +24,8 @@ mod etc_fee;
 mod freight;
 #[path = "excel_import/pickup.rs"]
 mod pickup;
+#[path = "excel_import/route_fee.rs"]
+mod route_fee;
 #[path = "excel_import/transfer_fee.rs"]
 mod transfer_fee;
 #[path = "excel_import/wash_fee.rs"]
@@ -75,9 +77,52 @@ struct ImportRegistry {
     handlers: BTreeMap<&'static str, Box<dyn ExcelImporter>>,
 }
 
-struct RegisteredImporter<'a> {
-    name: &'static str,
-    handler: &'a dyn ExcelImporter,
+struct ActiveImporter<'a> {
+    name: String,
+    fallback: bool,
+    handler: ActiveHandler<'a>,
+}
+
+enum ActiveHandler<'a> {
+    Builtin(&'a dyn ExcelImporter),
+    Route(route_fee::RouteFeeImporter),
+}
+
+impl<'a> ActiveHandler<'a> {
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Builtin(handler) => handler.kind(),
+            Self::Route(_) => "支出",
+        }
+    }
+
+    fn requires_party(&self) -> bool {
+        match self {
+            Self::Builtin(handler) => handler.requires_party(),
+            Self::Route(_) => false,
+        }
+    }
+
+    fn headers_label(&self) -> String {
+        match self {
+            Self::Builtin(handler) => handler.headers().join("、"),
+            Self::Route(handler) => handler.headers_label(),
+        }
+    }
+
+    fn find_header(&self, range: &Range<Data>) -> Option<(usize, Vec<usize>)> {
+        match self {
+            Self::Builtin(handler) => handler.find_header(range),
+            Self::Route(handler) => handler.find_header(range),
+        }
+    }
+
+    fn start(&self, file_stem: &str) -> Box<dyn ImportRun> {
+        match self {
+            Self::Builtin(handler) => handler.start(file_stem),
+            Self::Route(handler) => handler.start(file_stem),
+        }
+    }
 }
 
 fn builtin_importers() -> &'static ImportRegistry {
@@ -102,6 +147,9 @@ fn builtin_importers() -> &'static ImportRegistry {
         registry
             .register("洗车费", wash_fee::WashFeeImporter)
             .expect("unique wash fee importer");
+        registry
+            .register("油费", route_fee::FuelImporter)
+            .expect("unique fuel importer");
         registry
     })
 }
@@ -552,26 +600,24 @@ impl ImportRegistry {
         }
     }
 
-    fn resolve(&self, ledger: &Ledger, stem: &str) -> Result<RegisteredImporter<'_>> {
+    fn resolve(&self, ledger: &Ledger, stem: &str) -> Result<ActiveImporter<'_>> {
         let matches: Vec<_> = self
             .handlers
             .iter()
             .filter_map(|(&name, handler)| {
                 handler
                     .matches_filename(stem, name)
-                    .then_some(RegisteredImporter {
-                        name,
-                        handler: handler.as_ref(),
-                    })
+                    .then_some((name, handler.as_ref()))
             })
             .collect();
 
         match matches.as_slice() {
-            [entry] => {
-                check_filename_category(ledger, entry.name, Some(entry.handler.kind()))?;
-                Ok(RegisteredImporter {
-                    name: entry.name,
-                    handler: entry.handler,
+            [(name, handler)] => {
+                check_filename_category(ledger, name, Some(handler.kind()))?;
+                Ok(ActiveImporter {
+                    name: (*name).to_owned(),
+                    fallback: false,
+                    handler: ActiveHandler::Builtin(*handler),
                 })
             }
             [] => {
@@ -580,12 +626,22 @@ impl ImportRegistry {
                     .filter(|(prefix, name)| !prefix.trim().is_empty() && !name.trim().is_empty())
                     .ok_or("请将文件命名为 xxx_收支类型.xlsx，例如 11月对账_运费.xlsx")?;
                 check_filename_category(ledger, name, None)?;
-                Err(format!("暂不支持收支类型『{name}』的 Excel 导入"))
+                if category_active(&ledger.conn, "支出", name)? {
+                    Ok(ActiveImporter {
+                        name: name.to_owned(),
+                        fallback: true,
+                        handler: ActiveHandler::Route(
+                            route_fee::RouteFeeImporter::for_category(name),
+                        ),
+                    })
+                } else {
+                    Err(format!("暂不支持收支类型『{name}』的 Excel 导入"))
+                }
             }
-            _ => {
-                let names = matches
+            many => {
+                let names = many
                     .iter()
-                    .map(|entry| format!("『{}』", entry.name))
+                    .map(|(name, _)| format!("『{name}』"))
                     .collect::<Vec<_>>();
                 Err(format!(
                     "文件名同时匹配收支类型 {}，请修改文件名使其只匹配一种类型",
@@ -599,7 +655,7 @@ impl ImportRegistry {
         &self,
         ledger: &Ledger,
         path: &'a Path,
-    ) -> Result<(&'a str, RegisteredImporter<'_>, Workbook)> {
+    ) -> Result<(&'a str, ActiveImporter<'_>, Workbook)> {
         if path
             .extension()
             .and_then(|extension| extension.to_str())
@@ -619,14 +675,13 @@ impl ImportRegistry {
         if importer.name == "运费" && workbook.sheet_names().iter().any(|sheet| {
             workbook.worksheet_range(sheet).is_ok_and(|range| freight::MODERN.find_header(&range).is_some())
         }) {
-            importer.handler = &freight::MODERN;
+            importer.handler = ActiveHandler::Builtin(&freight::MODERN);
         }
         Ok((stem, importer, workbook))
     }
 
     fn inspect(&self, ledger: &Ledger, path: &Path) -> Result<Value> {
         let (_, importer, mut workbook) = self.open(ledger, path)?;
-        let headers = importer.handler.headers();
         if importer.name == driver_salary::SALARY {
             let choices = driver_salary::discover(&mut workbook)?;
             let mixed = choices
@@ -659,10 +714,16 @@ impl ImportRegistry {
             }
         }
         if sheets.is_empty() {
+            if importer.fallback {
+                return Err(format!(
+                    "暂不支持收支类型『{}』的 Excel 导入",
+                    importer.name
+                ));
+            }
             return Err(format!(
                 "此文件没有符合{}格式的子表，需要表头：{}",
                 importer.name,
-                headers.join("、")
+                importer.handler.headers_label()
             ));
         }
         Ok(json!({
@@ -700,6 +761,18 @@ impl ImportRegistry {
             return Err("请至少选择一张子表".into());
         }
         let (file_stem, importer, mut workbook) = self.open(ledger, path)?;
+        if importer.fallback
+            && !workbook.sheet_names().iter().any(|name| {
+                workbook
+                    .worksheet_range(name)
+                    .is_ok_and(|range| importer.handler.find_header(&range).is_some())
+            })
+        {
+            return Err(format!(
+                "暂不支持收支类型『{}』的 Excel 导入",
+                importer.name
+            ));
+        }
         if importer.handler.requires_party() && party.is_empty() {
             return Err("请填写往来方".into());
         }

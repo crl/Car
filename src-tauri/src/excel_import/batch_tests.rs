@@ -871,30 +871,45 @@ fn pickup_filename_marker_can_appear_anywhere_in_the_file_name() {
 }
 
 #[test]
-fn unregistered_and_ambiguous_names_are_rejected_before_opening_excel() {
+fn ambiguous_names_and_unmatched_route_fees_are_rejected() {
     let folder = tempfile::tempdir().unwrap();
     let ledger = Ledger::open(folder.path().join("ledger.db")).unwrap();
-    for name in ["本月_提车费_运费.xlsx", "本月_油费.xlsx"] {
-        let path = folder.path().join(name);
-        let picker_error = ledger.excel_import_info(&path).unwrap_err();
-        let preview_error = ledger
-            .import_excel(&path, options(&["明细"], "收入", "运费"), None)
-            .unwrap_err();
-        assert_eq!(preview_error, picker_error);
-        if name.contains("油费") {
-            assert!(
-                picker_error.contains("暂不支持") && picker_error.contains("油费"),
-                "{picker_error}"
-            );
-        } else {
-            assert!(
-                picker_error.contains("提车费")
-                    && picker_error.contains("运费")
-                    && picker_error.contains("修改文件名"),
-                "{picker_error}"
-            );
-        }
-    }
+    let ambiguous = folder.path().join("本月_提车费_运费.xlsx");
+    let ambiguous_error = ledger.excel_import_info(&ambiguous).unwrap_err();
+    assert_eq!(
+        ledger
+            .import_excel(&ambiguous, options(&["明细"], "收入", "运费"), None)
+            .unwrap_err(),
+        ambiguous_error
+    );
+    assert!(
+        ambiguous_error.contains("提车费")
+            && ambiguous_error.contains("运费")
+            && ambiguous_error.contains("修改文件名"),
+        "{ambiguous_error}"
+    );
+
+    ledger
+        .save("categories", json!({"kind":"支出","name":"保险费"}))
+        .unwrap();
+    let path = folder.path().join("本月_保险费.xlsx");
+    let mut workbook = Workbook::new();
+    workbook
+        .add_worksheet()
+        .write_row(0, 0, ["车牌号", "金额"])
+        .unwrap();
+    workbook.save(&path).unwrap();
+    let picker_error = ledger.excel_import_info(&path).unwrap_err();
+    assert_eq!(
+        ledger
+            .import_excel(&path, options(&["Sheet1"], "支出", "保险费"), None)
+            .unwrap_err(),
+        picker_error
+    );
+    assert!(
+        picker_error.contains("暂不支持") && picker_error.contains("保险费"),
+        "{picker_error}"
+    );
 }
 
 #[test]
@@ -1706,4 +1721,196 @@ fn existing_ledgers_get_wash_expense_once_and_keep_it_disabled() {
         .excel_import_info(&folder.path().join("本月_洗车费.xlsx"))
         .unwrap_err();
     assert!(error.contains("『洗车费』不存在或已停用"));
+}
+
+fn fuel_sheet(book: &mut Workbook, name: &str, headers: &[&str], rows: &[&[&str]]) {
+    let sheet = book.add_worksheet().set_name(name).unwrap();
+    sheet.write_row(0, 0, headers.to_vec()).unwrap();
+    for (index, row) in rows.iter().enumerate() {
+        sheet.write_row(index as u32 + 1, 0, row.to_vec()).unwrap();
+    }
+}
+
+#[test]
+fn fuel_imports_assessed_rows_like_etc_and_ignores_sheets_without_a_brand() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
+    let path = dir.path().join("鼎驰2026.10_油费.xlsx");
+    let mut book = Workbook::new();
+    fuel_sheet(
+        &mut book,
+        "汇总",
+        &["装车地", "目的地", "核定油费", "车牌号", "客户名称"],
+        &[&["广州", "合肥", "999", "沪A12345", "通益物流"]],
+    );
+    fuel_sheet(
+        &mut book,
+        "明细",
+        &[
+            "发运日期", "司机", "承运单位", "车牌号", "装车地", "目的地", "台数", "客户名称",
+            "核定油费", "品牌",
+        ],
+        &[
+            &["2026-10-01", "戴必举", "上海鼎驰", "沪a12345", "广州", "合肥", "10", "通益物流", "10.50", "日产"],
+            &["2026-10-01", "戴必举", "上海鼎驰", "沪A12345", "广州", "合肥", "1", "通益物流", "4.50", "日产"],
+            &["2026-10-01", "戴必举", "上海鼎驰", "沪A12345", "广州", "黄山", "1", "通益物流", "3.25", "日产"],
+            &["2026-10-01", "戴必举", "上海鼎驰", "沪A12345", "广州", "合肥", "1", "通益物流", "0", "日产"],
+        ],
+    );
+    book.save(&path).unwrap();
+
+    let info = ledger.excel_import_info(&path).unwrap();
+    assert_eq!(info["sheets"], json!(["明细"]));
+    assert_eq!(info["kind"], "支出");
+    assert_eq!(info["default_category"], "油费");
+    assert_eq!(info["requires_party"], false);
+    let selection = || options(&["明细"], "支出", "油费");
+    let preview = ledger.import_excel(&path, selection(), None).unwrap();
+    assert_eq!(preview["errors"], json!([]));
+    assert_eq!(preview["details"], 3);
+    assert_eq!(preview["total"], 1825);
+    assert_eq!(preview["source_total"], 1825);
+    let entries = preview["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    let merged = entries.iter().find(|entry| entry["sources"] == 2).unwrap();
+    assert_eq!(merged["cents"], 1500);
+    assert_eq!(merged["plate"], "沪A12345");
+    assert_eq!(merged["start"], "广州");
+    assert_eq!(merged["end"], "合肥");
+    assert_eq!(merged["brand"], "日产");
+    assert_eq!(merged["party"], "通益物流");
+    assert_eq!(merged["note"], "由2笔合并");
+    assert!(entries.iter().any(|entry| entry["end"] == "黄山" && entry["cents"] == 325));
+
+    let result = ledger.import_excel(&path, selection(), Some(preview)).unwrap();
+    assert_eq!(result["count"], 2);
+    let saved = ledger.data().unwrap()["entries"].as_array().unwrap().clone();
+    assert!(saved.iter().all(|entry| entry["kind"] == "支出"
+        && entry["category"] == "油费"
+        && entry["date"] == "2026-11-24"));
+    let sources: i64 = ledger
+        .conn
+        .query_row("SELECT COUNT(*) FROM excel_route_fee_sources", [], |row| row.get(0))
+        .unwrap();
+    let etc_sources: i64 = ledger
+        .conn
+        .query_row("SELECT COUNT(*) FROM excel_etc_fee_sources", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(sources, 2);
+    assert_eq!(etc_sources, 0);
+    let repeat = ledger.import_excel(&path, selection(), None).unwrap();
+    assert_eq!(repeat["entries"], json!([]));
+    assert_eq!(repeat["duplicates"], 3);
+    assert_eq!(repeat["duplicate_total"], 1825);
+
+    let mut changed_book = Workbook::new();
+    fuel_sheet(
+        &mut changed_book,
+        "明细",
+        &[
+            "发运日期", "司机", "承运单位", "车牌号", "装车地", "目的地", "台数", "客户名称",
+            "核定油费", "品牌",
+        ],
+        &[&["2026-10-01", "戴必举", "上海鼎驰", "沪A12345", "广州", "合肥", "10", "通益物流", "11", "日产"]],
+    );
+    changed_book.save(&path).unwrap();
+    let changed = ledger.import_excel(&path, selection(), None).unwrap();
+    assert!(changed["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|error| error.as_str().unwrap().contains("已导入")));
+    assert_eq!(changed["entries"], json!([]));
+}
+
+#[test]
+fn fuel_accepts_a_column_named_fuel_and_prefers_the_assessed_amount() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
+    let named = dir.path().join("本月_油费.xlsx");
+    let mut named_book = Workbook::new();
+    fuel_sheet(
+        &mut named_book,
+        "明细",
+        &["品牌", "客户名称", "油费", "目的地", "车牌号", "装车地"],
+        &[&["日产", "通益物流", "8", "合肥", "沪A12345", "广州"]],
+    );
+    named_book.save(&named).unwrap();
+    let named_info = ledger.excel_import_info(&named).unwrap();
+    assert_eq!(named_info["sheets"], json!(["明细"]));
+    assert_eq!(named_info["default_category"], "油费");
+    let named_preview = ledger
+        .import_excel(&named, options(&["明细"], "支出", "油费"), None)
+        .unwrap();
+    assert_eq!(named_preview["errors"], json!([]));
+    assert_eq!(named_preview["total"], 800);
+
+    let both = dir.path().join("对照_油费.xlsx");
+    let mut both_book = Workbook::new();
+    fuel_sheet(
+        &mut both_book,
+        "明细",
+        &["装车地", "目的地", "核定油费", "油费", "车牌号", "客户名称", "品牌"],
+        &[&["广州", "合肥", "10", "99", "沪A12345", "通益物流", "日产"]],
+    );
+    both_book.save(&both).unwrap();
+    let preview = ledger
+        .import_excel(&both, options(&["明细"], "支出", "油费"), None)
+        .unwrap();
+    assert_eq!(preview["errors"], json!([]));
+    assert_eq!(preview["entries"][0]["cents"], 1000);
+}
+
+#[test]
+fn unknown_expense_uses_the_route_fee_rule_when_headers_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
+    ledger
+        .save("categories", json!({"kind":"支出","name":"停车费"}))
+        .unwrap();
+    ledger
+        .save("categories", json!({"kind":"收入","name":"补贴"}))
+        .unwrap();
+    let path = dir.path().join("本月_停车费.xlsx");
+    let mut book = Workbook::new();
+    fuel_sheet(
+        &mut book,
+        "明细",
+        &["品牌", "客户名称", "停车费", "目的地", "车牌号", "装车地"],
+        &[&["蔚来", "客户", "6", "上海", "沪A12345", "南京"]],
+    );
+    book.save(&path).unwrap();
+
+    let info = ledger.excel_import_info(&path).unwrap();
+    assert_eq!(info["sheets"], json!(["明细"]));
+    assert_eq!(info["kind"], "支出");
+    assert_eq!(info["default_category"], "停车费");
+    assert_eq!(info["requires_party"], false);
+    let preview = ledger
+        .import_excel(&path, options(&["明细"], "支出", "停车费"), None)
+        .unwrap();
+    assert_eq!(preview["errors"], json!([]));
+    assert_eq!(preview["total"], 600);
+    assert_eq!(preview["entries"][0]["party"], "客户");
+    assert_eq!(preview["entries"][0]["brand"], "蔚来");
+    ledger
+        .import_excel(&path, options(&["明细"], "支出", "停车费"), Some(preview))
+        .unwrap();
+    let saved = &ledger.data().unwrap()["entries"][0];
+    assert_eq!(saved["category"], "停车费");
+    assert_eq!(saved["kind"], "支出");
+    assert_eq!(saved["cents"], 600);
+
+    let income = dir.path().join("本月_补贴.xlsx");
+    let income_error = ledger.excel_import_info(&income).unwrap_err();
+    assert!(
+        income_error.contains("暂不支持") && income_error.contains("补贴"),
+        "{income_error}"
+    );
+    assert_eq!(
+        ledger
+            .import_excel(&income, options(&["明细"], "收入", "补贴"), None)
+            .unwrap_err(),
+        income_error
+    );
 }

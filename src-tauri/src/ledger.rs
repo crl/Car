@@ -292,6 +292,13 @@ impl Ledger {
                 CREATE INDEX IF NOT EXISTS excel_wash_fee_sources_sheet ON excel_wash_fee_sources(file_stem,sheet);",
             ).map_err(err)?;
             conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS excel_route_fee_sources(
+                    file_stem TEXT NOT NULL, sheet TEXT NOT NULL, fingerprint TEXT NOT NULL,
+                    entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS excel_route_fee_sources_sheet ON excel_route_fee_sources(file_stem,sheet);",
+            ).map_err(err)?;
+            conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS excel_transfer_fee_sources(
                     dispatch_number TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL,
                     entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE
@@ -933,6 +940,23 @@ mod regression_tests {
         ledger.conn.execute("UPDATE categories SET active=0 WHERE kind='支出' AND name='洗车费'", []).unwrap();
         drop(ledger);
         assert!(!active(&Ledger::open(&path).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn route_fee_source_table_is_recreated_for_existing_ledgers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ledger.db");
+        let ledger = Ledger::open(&path).unwrap();
+        ledger
+            .conn
+            .execute_batch("DROP TABLE excel_route_fee_sources;")
+            .unwrap();
+        drop(ledger);
+        let ledger = Ledger::open(&path).unwrap();
+        assert!(ledger
+            .conn
+            .prepare("SELECT file_stem,sheet,fingerprint,entry_id FROM excel_route_fee_sources")
+            .is_ok());
     }
 
     #[test]
