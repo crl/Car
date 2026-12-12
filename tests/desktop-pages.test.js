@@ -26,6 +26,29 @@ async function page(route,{admin=true,empty=false}={}){const dom=new JSDOM(html,
  const matches=w.Element.prototype.matches;w.Element.prototype.matches=function(s){return s===':popover-open'?this.hasAttribute('data-open'):matches.call(this,s)};
  w.HTMLElement.prototype.showPopover=function(){this.setAttribute('data-open','');this.style.display='block'};w.HTMLElement.prototype.hidePopover=function(){this.removeAttribute('data-open');this.style.removeProperty('display')};
  await vm.runInContext('(async()=>{'+source+'})()',dom.getInternalVMContext());return {dom,w,calls,close:()=>w.close()};}
+test('ledger exports use the selected start date and all matching entry IDs',async()=>{
+ for(const [route,scope,exportRows] of [
+  ['/entries','','exportVehicleRows'],
+  ['/cars/1','测试001','exportVehicleRows'],
+  ['/cars','','exportVehicleOverview'],
+ ]){
+  const h=await page(route);
+  try{
+   const start=h.w.document.querySelector('#start');
+   const entries=fixture().entries.filter(entry=>route!=='/cars/1'||entry.car_id===1);
+   for(const from of ['2026-10-28','']){
+    start.value=from;
+    if(exportRows==='exportVehicleRows')h.w.renderVehicleEntries();
+    await h.w[exportRows]();
+    const {cmd,args}=h.calls.at(-1);
+    assert.equal(cmd,'export_ledger');
+    assert.equal(args.filename,[scope,from,'收支明细.xlsx'].filter(Boolean).join('-'));
+    const expected=entries.filter(entry=>!from||entry.date>=from).map(entry=>entry.id);
+    assert.deepEqual(Array.from(args.ids).sort((a,b)=>a-b),expected);
+   }
+  }finally{h.close()}
+ }
+});
 test('guest search and repeated ledger loads do not refresh account status',async()=>{
  const h=await page('/cars',{admin:false});
  try{

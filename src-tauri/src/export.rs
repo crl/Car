@@ -37,7 +37,7 @@ impl<'a> Projects<'a> {
 }
 
 struct Detail<'a> {
-    fields: [&'a str; 4],
+    vehicle: &'a str,
     start: String,
     end: String,
     amounts: HashMap<(usize, usize), i128>,
@@ -64,7 +64,7 @@ fn margin_formula(
 }
 
 fn write_inner(path: &Path, rows: &[Value]) -> Result<(), XlsxError> {
-    const FIRST_PROJECT: u16 = 6;
+    const FIRST_PROJECT: u16 = 3;
     let mut groups = HashMap::new();
     let mut details = Vec::new();
     let mut projects: [Projects; 2] = Default::default();
@@ -81,19 +81,13 @@ fn write_inner(path: &Path, rows: &[Value]) -> Result<(), XlsxError> {
         } else {
             plate
         };
-        let fields = [
-            text(row, "date"),
-            vehicle,
-            text(row, "party"),
-            text(row, "brand"),
-        ];
         let start = route(row, "start");
         let end = route(row, "end");
-        let key = (row["car_id"].as_i64(), fields, start.clone(), end.clone());
+        let key = (row["car_id"].as_i64(), start.clone(), end.clone());
         let index = *groups.entry(key).or_insert_with(|| {
             let index = details.len();
             details.push(Detail {
-                fields,
+                vehicle,
                 start,
                 end,
                 amounts: HashMap::new(),
@@ -143,16 +137,9 @@ fn write_inner(path: &Path, rows: &[Value]) -> Result<(), XlsxError> {
     let formats = [&income, &expense];
     let yuan = |cents: i128| cents as f64 / 100.0;
 
-    for (col, (label, width)) in [
-        ("日期", 14),
-        ("车辆", 20),
-        ("起点", 40),
-        ("终点", 40),
-        ("往来方", 20),
-        ("品牌", 18),
-    ]
-    .into_iter()
-    .enumerate()
+    for (col, (label, width)) in [("车辆", 20), ("起点", 40), ("终点", 40)]
+        .into_iter()
+        .enumerate()
     {
         sheet.set_column_width(col as u16, width)?;
         sheet.write_string_with_format(0, col as u16, label, &header)?;
@@ -186,8 +173,7 @@ fn write_inner(path: &Path, rows: &[Value]) -> Result<(), XlsxError> {
 
     for (index, detail) in details.iter().enumerate() {
         let row = index as u32 + 1;
-        let [date, vehicle, party, brand] = detail.fields;
-        for (col, value) in [date, vehicle, &detail.start, &detail.end, party, brand]
+        for (col, value) in [detail.vehicle, &detail.start, &detail.end]
             .into_iter()
             .enumerate()
         {
@@ -294,46 +280,39 @@ mod tests {
         let formulas = book.worksheet_formula("收支明细").unwrap();
         let cell = |row, col| sheet.get_value((row, col)).unwrap().to_string();
         assert_eq!(
-            (0..10).map(|col| cell(0, col)).collect::<Vec<_>>(),
+            (0..7).map(|col| cell(0, col)).collect::<Vec<_>>(),
             [
-                "日期",
                 "车辆",
                 "起点",
                 "终点",
-                "往来方",
-                "品牌",
                 "运费（收入）",
                 "运费（支出）",
                 "毛利",
                 "毛利率"
             ],
         );
-        assert_eq!(cell(1, 1), "=literal");
-        assert_eq!(cell(1, 2), "甲 / 仓库");
-        assert_eq!(cell(1, 6), "3");
-        assert_eq!(cell(1, 7), "0.75");
-        assert_eq!(cell(1, 8), "2.25");
-        assert_eq!(cell(1, 9), "0.75");
-        assert_eq!(formulas.get_value((1, 8)).unwrap(), "SUM(G2:G2)-SUM(H2:H2)");
-        assert_eq!(cell(2, 0), "2026-10-02");
-        assert_eq!(cell(3, 4), "另一客户");
-        assert_eq!(cell(4, 5), "另一品牌");
-        assert_eq!(cell(5, 6), "1.25");
-        assert_eq!(cell(6, 2), "乙");
-        assert_eq!(cell(8, 0), "合计");
-        assert_eq!(cell(8, 6), "9.25");
-        assert_eq!(cell(8, 7), "0.75");
-        assert_eq!(cell(8, 8), "8.5");
-        assert_eq!(cell(8, 9), (8.5f64 / 9.25).to_string());
-        assert_eq!(formulas.get_value((8, 6)).unwrap(), "SUM(G2:G7)");
-        assert_eq!(formulas.get_value((8, 7)).unwrap(), "SUM(H2:H7)");
-        assert_eq!(formulas.get_value((8, 8)).unwrap(), "SUM(I2:I7)");
+        assert_eq!(cell(1, 0), "=literal");
+        assert_eq!(cell(1, 1), "甲 / 仓库");
+        assert_eq!(cell(1, 3), "6.75");
+        assert_eq!(cell(1, 4), "0.75");
+        assert_eq!(cell(1, 5), "6");
+        assert_eq!(cell(1, 6), (6.0f64 / 6.75).to_string());
+        assert_eq!(formulas.get_value((1, 5)).unwrap(), "SUM(D2:D2)-SUM(E2:E2)");
+        assert_eq!(cell(2, 3), "1.25");
+        assert_eq!(cell(3, 1), "乙");
+        assert_eq!(cell(5, 0), "合计");
+        assert_eq!(cell(5, 3), "9.25");
+        assert_eq!(cell(5, 4), "0.75");
+        assert_eq!(cell(5, 5), "8.5");
+        assert_eq!(cell(5, 6), (8.5f64 / 9.25).to_string());
+        assert_eq!(formulas.get_value((5, 3)).unwrap(), "SUM(D2:D4)");
+        assert_eq!(formulas.get_value((5, 4)).unwrap(), "SUM(E2:E4)");
+        assert_eq!(formulas.get_value((5, 5)).unwrap(), "SUM(F2:F4)");
         assert_eq!(
-            formulas.get_value((8, 9)).unwrap(),
-            "IF(SUM(G9:G9)=0,\"\",I9/SUM(G9:G9))"
+            formulas.get_value((5, 6)).unwrap(),
+            "IF(SUM(D6:D6)=0,\"\",F6/SUM(D6:D6))"
         );
-        assert_eq!(sheet.end(), Some((8, 9)));
-
+        assert_eq!(sheet.end(), Some((5, 6)));
         use std::io::Read;
         let mut archive =
             zip::ZipArchive::new(std::fs::File::open(dir.path().join("ledger.xlsx")).unwrap())
@@ -351,7 +330,7 @@ mod tests {
             .unwrap()
             .read_to_string(&mut worksheet)
             .unwrap();
-        assert!(worksheet.contains("autoFilter ref=\"A1:J7\""));
+        assert!(worksheet.contains("autoFilter ref=\"A1:G4\""));
     }
 
     #[test]
@@ -359,20 +338,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ledger.xlsx");
         for (kind, expected, amount) in [
-            ("收入", "SUM(G2:G2)-0", "1"),
-            ("支出", "0-SUM(G2:G2)", "-1"),
+            ("收入", "SUM(D2:D2)-0", "1"),
+            ("支出", "0-SUM(D2:D2)", "-1"),
         ] {
             write_workbook(&path, &[json!({"kind":kind,"cents":100,"category":"运费"})]).unwrap();
             let mut book: Xlsx<_> = open_workbook(&path).unwrap();
             let formulas = book.worksheet_formula("收支明细").unwrap();
             let sheet = book.worksheet_range("收支明细").unwrap();
-            assert_eq!(formulas.get_value((1, 7)).unwrap(), expected);
-            assert_eq!(sheet.get_value((1, 7)).unwrap().to_string(), amount);
+            assert_eq!(formulas.get_value((1, 4)).unwrap(), expected);
+            assert_eq!(sheet.get_value((1, 4)).unwrap().to_string(), amount);
             let margin = if kind == "收入" { "1" } else { "" };
             for row in [1, 3] {
                 assert_eq!(
                     sheet
-                        .get_value((row, 8))
+                        .get_value((row, 5))
                         .map(ToString::to_string)
                         .unwrap_or_default(),
                     margin

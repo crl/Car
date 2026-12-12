@@ -101,15 +101,15 @@ fn delete_rewrites_matched_endpoints_once_per_entry_and_exports_the_displayed_ro
     let mut workbook: Xlsx<_> = open_workbook(xlsx).unwrap();
     let sheet = workbook.worksheet_range("收支明细").unwrap();
     assert_eq!(
-        sheet.get_value((1, 2)).unwrap().to_string(),
+        sheet.get_value((1, 1)).unwrap().to_string(),
         "新仓 / 园区三号 / 提货门"
     );
     assert_eq!(
-        sheet.get_value((1, 3)).unwrap().to_string(),
+        sheet.get_value((1, 2)).unwrap().to_string(),
         "新仓 / 园区三号 / 卸货门"
     );
     assert_eq!(
-        sheet.get_value((3, 3)).unwrap().to_string(),
+        sheet.get_value((3, 2)).unwrap().to_string(),
         "未建档的外站 / 卸货门"
     );
 }

@@ -1056,7 +1056,17 @@ function renderVehicleTotals(income,expense){
  let balance=income-expense;
  footer.innerHTML=`<div class="totals-label">当前明细合计 <small>${currentVehicleRows.length} 笔</small></div><div><span>收入</span><strong class="income">+¥${money(income)}</strong></div><div><span>支出</span><strong class="expense">−¥${money(expense)}</strong></div><div><span>差额</span><strong class="${balance>0?'income':balance<0?'expense':'muted'}">${balance>0?'+':balance<0?'−':''}¥${money(Math.abs(balance))}</strong></div>${isDesktop?'<button type="button" onclick="exportVehicleRows()">导出当前明细</button>':''}`;
 }
-async function exportVehicleRows(){if(!currentVehicleRows.length){await alertDialog('当前没有可导出的收支明细，请先记账或调整筛选条件。');return}try{const car=data.cars.find(c=>c.id===detailId);const result=await service.call('export_ledger',{ids:currentVehicleRows.map(e=>e.id),filename:(detailId===null?'All-vehicles':vehicleLabel(car))+'-收支明细.xlsx'});if(!result.cancelled)notify('Excel明细已导出：'+result.path)}catch(e){notify('导出失败：'+String(e))}}
+async function exportVehicleRows(){
+ if(!currentVehicleRows.length){await alertDialog('当前没有可导出的收支明细，请先记账或调整筛选条件。');return}
+ try{
+  const car=data.cars.find(c=>c.id===detailId);
+  const scope=detailId===null?'':vehicleLabel(car);
+  const from=$('start')?.value;
+  const filename=[scope,from,'收支明细.xlsx'].filter(Boolean).join('-');
+  const result=await service.call('export_ledger',{ids:currentVehicleRows.map(e=>e.id),filename});
+  if(!result.cancelled)notify('Excel明细已导出：'+result.path);
+ }catch(e){notify('导出失败：'+String(e))}
+}
 
 function updateVehicleDateHeader(){
  for(const [column,title,ascending] of [['date','日期',vehicleDateAscending],['amount','金额',vehicleAmountAscending]]){
