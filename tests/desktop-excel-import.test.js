@@ -69,14 +69,14 @@ async function openImport(t, { kind = '收入', defaultCategory = '运费', requ
   return { dialog, form, calls, preview, notifications, open, Event: dom.window.Event };
 }
 
-test('司机工资 can preview and confirm without a counterparty', async t => {
+test('服务费 can preview and confirm without a counterparty', async t => {
   const {dialog, form, calls} = await openImport(t, {
-    kind: '支出', defaultCategory: '司机工资', requiresParty: false,
-    categories: [{kind: '支出', name: '司机工资', active: true}],
+    kind: '支出', defaultCategory: '服务费', requiresParty: false,
+    categories: [{kind: '支出', name: '服务费', active: true}],
   });
   assert.equal(form.elements.namedItem('party'), null);
   await dialog.querySelector('[data-check]').onclick();
-  assert.equal(dialog.querySelector('[data-preview] p').textContent, '2026-11-24 · 支出 / 司机工资 · 已开票：否');
+  assert.equal(dialog.querySelector('[data-preview] p').textContent, '2026-11-24 · 支出 / 服务费 · 已开票：否');
   await dialog.querySelector('[data-import]').onclick();
   assert.equal(calls.length, 2);
   assert.ok(calls.every(call => call.options.party === ''));
@@ -84,7 +84,7 @@ test('司机工资 can preview and confirm without a counterparty', async t => {
 
 test('changing the invoice checkbox requires a fresh preview for all selected payroll sources', async t => {
   const sources = [
-    { sheet: '工资明细', category: '司机工资', enabled: true },
+    { sheet: '工资明细', category: '服务费', enabled: true },
     { sheet: '外包明细', category: '外包服务费', enabled: true },
   ];
   const { dialog, form, calls, open } = await openImport(t, { kind: '支出', requiresParty: false, sources });
@@ -118,8 +118,8 @@ test('changing the invoice checkbox requires a fresh preview for all selected pa
 });
 
 test('mixed payroll can select only the fee from a shared sheet', async t => {
-  const sources = ['司机工资','外包服务费'].map(category => ({sheet:'十月',category,enabled:true}));
-  const {dialog,form,calls,preview,Event} = await openImport(t, {kind:'支出',defaultCategory:'司机工资',requiresParty:false,sources});
+  const sources = ['服务费','外包服务费'].map(category => ({sheet:'十月',category,enabled:true}));
+  const {dialog,form,calls,preview,Event} = await openImport(t, {kind:'支出',defaultCategory:'服务费',requiresParty:false,sources});
   assert.equal(form.elements.category, undefined);
   assert.equal(dialog.querySelector('.import-project-trigger, .import-project-popover'), null);
   assert.equal(form.elements.party, undefined);
@@ -137,8 +137,8 @@ test('mixed payroll can select only the fee from a shared sheet', async t => {
 });
 
 test('select all leaves a disabled fee project unchecked', async t => {
-  const sources=[{sheet:'工资',category:'司机工资',enabled:true},{sheet:'外包',category:'外包服务费',enabled:false}];
-  const {dialog,form,calls}=await openImport(t,{kind:'支出',defaultCategory:'司机工资',requiresParty:false,sources});
+  const sources=[{sheet:'工资',category:'服务费',enabled:true},{sheet:'外包',category:'外包服务费',enabled:false}];
+  const {dialog,form,calls}=await openImport(t,{kind:'支出',defaultCategory:'服务费',requiresParty:false,sources});
   form.querySelector('[data-clear-sheets]').click();
   form.querySelector('[data-select-sheets]').click();
   const [,fee]=form.querySelectorAll('[name="sheets"]');
@@ -146,7 +146,7 @@ test('select all leaves a disabled fee project unchecked', async t => {
   assert.ok(fee.disabled);
   assert.match(fee.closest('label').textContent,/请先添加并启用/);
   await dialog.querySelector('[data-check]').onclick();
-  assert.deepEqual(calls[0].options.sources,[{sheet:'工资',category:'司机工资'}]);
+  assert.deepEqual(calls[0].options.sources,[{sheet:'工资',category:'服务费'}]);
 });
 
 test('freight previews all checked sheets and invalidates confirmation when they change', async t => {
@@ -466,4 +466,11 @@ test('preview plate sort changes display order without altering checked plates',
  assert.deepEqual(selected(),before);
  panel.querySelector('.filter-option-sort').click();
  assert.deepEqual(plates(),['沪A2','沪A10']);
+});
+
+test('all unavailable outsourcing projects disable preview and commit', async t => {
+  const sources = ['服务费','残疾人保障金','外包服务费'].map(category => ({sheet:'十月',category,enabled:false}));
+  const {dialog} = await openImport(t,{kind:'支出',defaultCategory:'总外包服务费',requiresParty:false,sources});
+  assert.ok(dialog.querySelector('[data-check]').disabled);
+  assert.ok(dialog.querySelector('[data-import]').disabled);
 });

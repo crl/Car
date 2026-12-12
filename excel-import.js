@@ -437,6 +437,7 @@ export async function openExcelImport({ service, esc, money, notify, load, bindC
   const sheetLabels = sheetFields.map(field => field.closest('label'));
   const noSheets = form.querySelector('[data-no-sheets]');
   const check = dialog.querySelector('[data-check]');
+  check.disabled = sheetFields.every(field => field.disabled);
   const submit = dialog.querySelector('[data-import]');
   const close = dialog.querySelector('[data-close]');
   const projects = categories.filter(category => category.active && category.kind === kind);

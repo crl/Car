@@ -378,3 +378,5 @@ body:not(.guest-mode) #accountButton:not([data-account-pending]) #accountAvatar{
 .project-chip.no-ledger-matches,.project-chip.no-ledger-matches:has(input:checked){background:#f3f3f5;border-color:#dedee3;color:#696974}
 .project-chip.no-ledger-matches :is(span,small){color:inherit}
 .project-chip.no-ledger-matches input{accent-color:#737380}
+
+.project-chip:has(input:disabled){background:#f3f3f5;color:#696974;border-color:#dedee3;cursor:not-allowed}

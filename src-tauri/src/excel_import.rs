@@ -16,12 +16,12 @@ use std::{
 #[path = "excel_import/batch_tests.rs"]
 mod batch_tests;
 
-#[path = "excel_import/driver_salary.rs"]
-mod driver_salary;
 #[path = "excel_import/etc_fee.rs"]
 mod etc_fee;
 #[path = "excel_import/freight.rs"]
 mod freight;
+#[path = "excel_import/outsourcing.rs"]
+mod outsourcing;
 #[path = "excel_import/pickup.rs"]
 mod pickup;
 #[path = "excel_import/route_fee.rs"]
@@ -130,8 +130,8 @@ fn builtin_importers() -> &'static ImportRegistry {
     REGISTRY.get_or_init(|| {
         let mut registry = ImportRegistry::default();
         registry
-            .register("司机工资", driver_salary::DriverSalaryImporter)
-            .expect("unique driver salary importer");
+            .register(outsourcing::TOTAL, outsourcing::Outsourcing)
+            .expect("unique outsourcing importer");
         registry
             .register("运费", freight::FreightImporter)
             .expect("unique freight importer");
@@ -530,7 +530,13 @@ impl Batch {
             }
 
             let group = groups
-                .entry((&detail.plate, &detail.start, &detail.end, &detail.brand, &detail.party))
+                .entry((
+                    &detail.plate,
+                    &detail.start,
+                    &detail.end,
+                    &detail.brand,
+                    &detail.party,
+                ))
                 .or_insert_with(|| Group {
                     first_row: detail.row,
                     car,
@@ -616,7 +622,9 @@ impl ImportRegistry {
 
         match matches.as_slice() {
             [(name, handler)] => {
-                check_filename_category(ledger, name, Some(handler.kind()))?;
+                if *name != outsourcing::TOTAL {
+                    check_filename_category(ledger, name, Some(handler.kind()))?;
+                }
                 Ok(ActiveImporter {
                     name: (*name).to_owned(),
                     fallback: false,
@@ -628,14 +636,17 @@ impl ImportRegistry {
                     .rsplit_once('_')
                     .filter(|(prefix, name)| !prefix.trim().is_empty() && !name.trim().is_empty())
                     .ok_or("请将文件命名为 xxx_收支类型.xlsx，例如 11月对账_运费.xlsx")?;
+                if matches!(name, "司机工资" | "外包服务费") {
+                    return Err("请使用 xxx_总外包服务费.xlsx 导入".into());
+                }
                 check_filename_category(ledger, name, None)?;
                 if category_active(&ledger.conn, "支出", name)? {
                     Ok(ActiveImporter {
                         name: name.to_owned(),
                         fallback: true,
-                        handler: ActiveHandler::Route(
-                            route_fee::RouteFeeImporter::for_category(name),
-                        ),
+                        handler: ActiveHandler::Route(route_fee::RouteFeeImporter::for_category(
+                            name,
+                        )),
                     })
                 } else {
                     Err(format!("暂不支持收支类型『{name}』的 Excel 导入"))
@@ -674,10 +685,15 @@ impl ImportRegistry {
         if path.metadata().map_err(err)?.len() > 20 * 1024 * 1024 {
             return Err("Excel 文件不能超过 20 MB".into());
         }
-        let mut workbook: Workbook = open_workbook(path).map_err(|error| format!("无法读取 Excel：{error}"))?;
-        if importer.name == "运费" && workbook.sheet_names().iter().any(|sheet| {
-            workbook.worksheet_range(sheet).is_ok_and(|range| freight::MODERN.find_header(&range).is_some())
-        }) {
+        let mut workbook: Workbook =
+            open_workbook(path).map_err(|error| format!("无法读取 Excel：{error}"))?;
+        if importer.name == "运费"
+            && workbook.sheet_names().iter().any(|sheet| {
+                workbook
+                    .worksheet_range(sheet)
+                    .is_ok_and(|range| freight::MODERN.find_header(&range).is_some())
+            })
+        {
             importer.handler = ActiveHandler::Builtin(&freight::MODERN);
         }
         Ok((stem, importer, workbook))
@@ -685,28 +701,16 @@ impl ImportRegistry {
 
     fn inspect(&self, ledger: &Ledger, path: &Path) -> Result<Value> {
         let (_, importer, mut workbook) = self.open(ledger, path)?;
-        if importer.name == driver_salary::SALARY {
-            let choices = driver_salary::discover(&mut workbook)?;
-            let mixed = choices
-                .iter()
-                .any(|source| source.category == driver_salary::FEE);
-            if mixed {
-                let fee_active = category_active(&ledger.conn, "支出", driver_salary::FEE)?;
-                let sources: Vec<_> = choices.iter().map(|s| json!({
-                    "sheet": s.sheet, "category": s.category, "enabled": s.category != driver_salary::FEE || fee_active
-                })).collect();
-                return Ok(
-                    json!({"path":path, "sources":sources, "kind":"支出","default_category":importer.name,"requires_party":false}),
-                );
-            }
-            if choices.is_empty() {
-                return Err(
-                    "此文件没有符合司机工资格式的子表，需要车牌号和司机工资或外包服务费表头".into(),
+        if importer.name == outsourcing::TOTAL {
+            let mut sources = Vec::new();
+            for source in outsourcing::discover(&mut workbook)? {
+                let enabled = category_active(&ledger.conn, "支出", &source.category)?;
+                sources.push(
+                    json!({"sheet":source.sheet,"category":source.category,"enabled":enabled}),
                 );
             }
             return Ok(
-                json!({"path":path,"sheets":choices.iter().map(|s| &s.sheet).collect::<Vec<_>>(),
-                "kind":"支出","default_category":importer.name,"requires_party":false}),
+                json!({"path":path,"sources":sources,"kind":"支出","default_category":importer.name,"requires_party":false}),
             );
         }
         let mut sheets = Vec::new();
@@ -786,26 +790,15 @@ impl ImportRegistry {
                 importer.handler.kind()
             ));
         }
-        let salary_choices = if importer.name == driver_salary::SALARY {
-            driver_salary::discover(&mut workbook)?
-        } else {
-            Vec::new()
-        };
-        let mixed = salary_choices
-            .iter()
-            .any(|s| s.category == driver_salary::FEE);
         let tx = ledger.conn.unchecked_transaction().map_err(err)?;
-        let old_salary_fingerprints =
-            driver_salary::prior_mixed_salaries(&tx, file_stem, &salary_choices)?;
-        let ordered: Vec<SheetProject> = if mixed {
+        let outsourcing_file = importer.name == outsourcing::TOTAL;
+        let ordered: Vec<SheetProject> = if outsourcing_file {
+            let choices = outsourcing::discover(&mut workbook)?;
             let selected = sources
                 .filter(|s| !s.is_empty() && sheets.is_empty())
-                .ok_or("工资或服务费来源已变化，请重新选择文件")?;
+                .ok_or("总外包服务费来源已变化，请重新选择文件")?;
             let keys: BTreeSet<_> = selected.iter().collect();
-            let ordered: Vec<_> = salary_choices
-                .into_iter()
-                .filter(|s| keys.contains(s))
-                .collect();
+            let ordered: Vec<_> = choices.into_iter().filter(|s| keys.contains(s)).collect();
             if ordered.len() != selected.len() {
                 return Err("所选子表或收支项目已变化或重复，请重新选择文件".into());
             }
@@ -842,34 +835,32 @@ impl ImportRegistry {
         }
         let category = categories.into_iter().collect::<Vec<_>>().join("、");
 
-        let mut run = importer.handler.start(file_stem);
-        let mut fee_run = driver_salary::fee_run(file_stem);
+        let mut runs = HashMap::new();
+        for source in &ordered {
+            runs.entry(source.category.clone()).or_insert_with(|| {
+                if outsourcing_file {
+                    outsourcing::run(file_stem, &source.category)
+                } else {
+                    importer.handler.start(file_stem)
+                }
+            });
+        }
         let mut batch = Batch::default();
         let mut address_names = HashMap::new();
         let sheets = ordered
             .into_iter()
             .map(|source| {
-                let handler: &mut dyn ImportRun = if mixed && source.category == driver_salary::FEE
-                {
-                    &mut fee_run
-                } else {
-                    run.as_mut()
-                };
+                let handler = runs.get_mut(&source.category).unwrap();
                 let mut prepared =
                     handler.read_sheet(&tx, &mut workbook, &source.sheet, &mut batch.errors)?;
-                if mixed
-                    && source.category == driver_salary::SALARY
-                    && !prepared.rows.is_empty()
-                    && old_salary_fingerprints.contains(&prepared.fingerprint)
-                {
-                    prepared.skip_imported_rows();
-                }
-                let mut resolve_address = tx.prepare_cached(
-                    "SELECT name FROM addresses WHERE active=1 AND
+                let mut resolve_address = tx
+                    .prepare_cached(
+                        "SELECT name FROM addresses WHERE active=1 AND
                      (trim(name)=?1 COLLATE NOCASE OR EXISTS(SELECT 1 FROM json_each(aliases)
                       WHERE trim(value)=?1 COLLATE NOCASE))
-                     ORDER BY (name=?1) DESC, (trim(name)=?1 COLLATE NOCASE) DESC, id LIMIT 1"
-                ).map_err(err)?;
+                     ORDER BY (name=?1) DESC, (trim(name)=?1 COLLATE NOCASE) DESC, id LIMIT 1",
+                    )
+                    .map_err(err)?;
                 for row in &mut prepared.rows {
                     if row.excluded {
                         continue;
@@ -877,9 +868,13 @@ impl ImportRegistry {
                     for name in [&mut row.start, &mut row.end] {
                         if !name.is_empty() {
                             let key = name.trim().to_ascii_lowercase();
-                            if let std::collections::hash_map::Entry::Vacant(slot) = address_names.entry(key.clone()) {
-                                let canonical = resolve_address.query_row([name.as_str()],
-                                    |row| row.get::<_, String>(0)).optional().map_err(err)?;
+                            if let std::collections::hash_map::Entry::Vacant(slot) =
+                                address_names.entry(key.clone())
+                            {
+                                let canonical = resolve_address
+                                    .query_row([name.as_str()], |row| row.get::<_, String>(0))
+                                    .optional()
+                                    .map_err(err)?;
                                 slot.insert(canonical.unwrap_or_else(|| name.clone()));
                             }
                             name.clone_from(&address_names[&key]);
@@ -978,11 +973,7 @@ impl ImportRegistry {
                     )
                     .map_err(err)?;
                 }
-                let handler: &dyn ImportRun = if mixed && sheet.category == driver_salary::FEE {
-                    &fee_run
-                } else {
-                    run.as_ref()
-                };
+                let handler = &runs[&sheet.category];
                 handler.record_sources(&tx, sheet, group, entry_id)?;
             }
         }

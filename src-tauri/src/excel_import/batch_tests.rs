@@ -9,447 +9,129 @@ fn options(sheets: &[&str], kind: &str, category: &str) -> ImportOptions {
     .unwrap()
 }
 
-fn payroll_selection(sources: &[(&str, &str)]) -> ImportOptions {
+fn fee_selection(sources: &[(&str, &str)]) -> ImportOptions {
     serde_json::from_value(json!({"sources": sources.iter().map(|(sheet,category)| json!({ "sheet":sheet,"category":category })).collect::<Vec<_>>(),
         "date":"2026-10-31","kind":"支出"})).unwrap()
 }
 
-fn payroll_fixture(with_wages: bool, fee: &str) -> Workbook {
-    let mut workbook = Workbook::new();
-    if with_wages {
-        workbook
-            .add_worksheet()
-            .set_name("工资")
-            .unwrap()
-            .write_row(0, 1, ["司机工资", "车牌号"])
-            .unwrap()
-            .write_row(1, 1, ["50", "沪A12345"])
-            .unwrap()
-            .write_row(2, 1, ["30", "沪A12345"])
-            .unwrap();
-    }
-    let sheet = workbook.add_worksheet().set_name("外包").unwrap();
+const FEES: [&str; 3] = ["服务费", "残疾人保障金", "外包服务费"];
+
+#[test]
+fn outsourcing_projects_are_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
+    let path = dir.path().join("11月_总外包服务费.xlsx");
+    let mut book = Workbook::new();
+    let sheet = book
+        .add_worksheet()
+        .set_name("鼎驰11月员工实际工资")
+        .unwrap();
     sheet
-        .write_string(0, 0, "说明")
-        .unwrap()
-        .write_row(3, 2, ["外包服务费", "车牌号", "司机工资"])
-        .unwrap()
-        .write_row(4, 2, [fee, "沪A12345", "50"])
-        .unwrap()
-        .write_row(5, 2, ["1.005", "沪A12345", "30"])
-        .unwrap()
-        .write_row(6, 2, ["0", "沪B00000", "0"])
-        .unwrap()
-        .write_formula(
-            7,
-            2,
-            rust_xlsxwriter::Formula::new("=ROUND(SUM(C5:C7),2)").set_result("2.01"),
-        )
-        .unwrap()
-        .write_formula(
-            7,
-            4,
-            rust_xlsxwriter::Formula::new("=SUM(E5:E7)").set_result("80"),
+        .write_row(
+            3,
+            23,
+            ["服务费", "残疾人保障金", "外包服务费", "总外包服务费"],
         )
         .unwrap();
-    workbook
-}
-
-#[test]
-fn payroll_adds_only_service_fees_after_a_salary_import() {
-    let dir = tempfile::tempdir().unwrap();
-    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
-    let path = dir.path().join("10月_司机工资.xlsx");
-    ledger
-        .save("categories", json!({"kind":"支出","name":"司机工资"}))
-        .unwrap();
-    let mut old = Workbook::new();
-    old.add_worksheet()
-        .set_name("工资")
-        .unwrap()
-        .write_row(0, 0, ["车牌号", "司机工资"])
-        .unwrap()
-        .write_row(1, 0, ["沪A12345", "50"])
-        .unwrap()
-        .write_row(2, 0, ["沪A12345", "30"])
-        .unwrap();
-    old.save(&path).unwrap();
-    let wages = || options(&["工资"], "支出", "司机工资");
-    let first = ledger.import_excel(&path, wages(), None).unwrap();
-    ledger.import_excel(&path, wages(), Some(first)).unwrap();
-    payroll_fixture(true, "1.005").save(&path).unwrap();
-    let info = ledger.excel_import_info(&path).unwrap();
-    assert_eq!(
-        info["sources"],
-        json!([
-            {"sheet":"工资","category":"司机工资","enabled":true},
-            {"sheet":"外包","category":"外包服务费","enabled":false}
-        ])
-    );
-    let both = || ImportOptions {
-        invoiced: true,
-        ..payroll_selection(&[("工资", "司机工资"), ("外包", "外包服务费")])
-    };
-    let salary_only = ledger
-        .import_excel(&path, payroll_selection(&[("工资", "司机工资")]), None)
-        .unwrap();
-    assert_eq!(salary_only["duplicates"], 2);
-    assert!(ledger
-        .import_excel(&path, both(), None)
-        .unwrap_err()
-        .contains("外包服务费"));
-    ledger
-        .save("categories", json!({"kind":"支出","name":"外包服务费"}))
-        .unwrap();
-    let preview = ledger.import_excel(&path, both(), None).unwrap();
-    assert_eq!(preview["errors"], json!([]));
-    assert_eq!(preview["duplicates"], 2);
-    assert_eq!(preview["total"], 201);
-    assert_eq!(preview["entries"][0]["note"], "由2笔合并");
-    assert_eq!(preview["entries"][0]["category"], "外包服务费");
-    assert!(ledger
-        .import_excel(&path, payroll_selection(&[("外包", "司机工资")]), None)
-        .is_err());
-    ledger.import_excel(&path, both(), Some(preview)).unwrap();
-    let data = ledger.data().unwrap();
-    let entries = data["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 2);
-    assert!(entries.iter().any(|row| row["category"] == "司机工资" && row["invoiced"] == 0));
-    assert!(entries.iter().any(|row| row["category"] == "外包服务费" && row["invoiced"] == 1));
-    let again = ledger.import_excel(&path, both(), None).unwrap();
-    assert_eq!(again["duplicates"], 4);
-    assert_eq!(again["entries"], json!([]));
-    payroll_fixture(true, "1.006").save(&path).unwrap();
-    assert!(!ledger.import_excel(&path, both(), None).unwrap()["errors"]
-        .as_array()
-        .unwrap()
-        .is_empty());
-}
-
-#[test]
-fn invoice_selection_applies_to_new_entries_across_payroll_sheets() {
-    let dir = tempfile::tempdir().unwrap();
-    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
-    let path = dir.path().join("当月_司机工资.xlsx");
-    for name in ["司机工资", "外包服务费"] {
-        ledger.save("categories", json!({"kind":"支出","name":name})).unwrap();
+    for i in 4..6 {
+        sheet.write_string(i, 1, "沪A12345").unwrap();
+        sheet.write_row(i, 23, [50., 0., 999., 1.005]).unwrap();
     }
-    payroll_fixture(true, "1.005").save(&path).unwrap();
-
-    let mut options = json!({
-        "sources": [{"sheet":"工资","category":"司机工资"},{"sheet":"外包","category":"外包服务费"}],
-        "date":"2026-10-31", "kind":"支出"
-    });
-    let import = |options: &Value, expected| {
-        ledger.import_excel(&path, serde_json::from_value(options.clone()).unwrap(), expected)
-    };
-    let unchecked = import(&options, None).unwrap();
-    assert_eq!(unchecked["invoiced"], false);
-    options["invoiced"] = json!(true);
-    assert!(import(&options, Some(unchecked)).unwrap_err().contains("重新预览"));
-    assert_eq!(ledger.data().unwrap()["entries"], json!([]));
-
-    let checked = import(&options, None).unwrap();
-    assert_eq!(checked["invoiced"], true);
-    assert_eq!(import(&options, Some(checked)).unwrap()["count"], 2);
-    let booked = ledger.data().unwrap()["entries"].clone();
-    let rows = booked.as_array().unwrap();
-    for category in ["司机工资", "外包服务费"] {
-        let row = rows.iter().find(|row| row["category"] == category).unwrap();
-        assert_eq!(row["invoiced"], 1);
-        assert_eq!(row["note"], "由2笔合并");
-    }
-
-    options["invoiced"] = json!(false);
-    let repeated = import(&options, None).unwrap();
-    assert_eq!(repeated["errors"], json!([]));
-    assert_eq!(repeated["duplicates"], 4);
-    assert_eq!(repeated["entries"], json!([]));
-    assert_eq!(ledger.data().unwrap()["entries"], booked);
-}
-
-#[test]
-fn payroll_mixed_sheet_uses_two_projects_and_commits_atomically() {
-    let dir = tempfile::tempdir().unwrap();
-    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
-    let path = dir.path().join("10月_司机工资.xlsx");
-    for name in ["司机工资", "外包服务费"] {
-        ledger
-            .save("categories", json!({"kind":"支出","name":name}))
-            .unwrap();
-    }
-    payroll_fixture(false, "1.005").save(&path).unwrap();
-    let both = || payroll_selection(&[("外包", "司机工资"), ("外包", "外包服务费")]);
-    assert_eq!(
-        ledger.excel_import_info(&path).unwrap()["sources"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    let first = ledger.import_excel(&path, both(), None).unwrap();
-    assert_eq!(first["total"], 8201);
-    payroll_fixture(false, "1.006").save(&path).unwrap();
-    assert!(ledger.import_excel(&path, both(), Some(first)).is_err());
-    assert_eq!(ledger.data().unwrap()["entries"], json!([]));
-    let preview = ledger.import_excel(&path, both(), None).unwrap();
-    ledger.conn.execute_batch("CREATE TRIGGER fail_service BEFORE INSERT ON excel_service_fee_sources BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
-    assert!(ledger
-        .import_excel(&path, both(), Some(preview.clone()))
-        .is_err());
-    assert_eq!(ledger.import_excel(&path, both(), None).unwrap(), preview);
-    ledger
-        .conn
-        .execute_batch("DROP TRIGGER fail_service")
-        .unwrap();
-    assert_eq!(
-        ledger.import_excel(&path, both(), Some(preview)).unwrap()["count"],
-        2
-    );
-    assert_eq!(
-        ledger
-            .conn
-            .query_row(
-                "SELECT cents FROM entries WHERE category='外包服务费'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-        201
-    );
-    assert_eq!(
-        ledger
-            .conn
-            .query_row(
-                "SELECT cents FROM entries WHERE category='司机工资'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-        8000
-    );
-    // A plain salary sheet is added later, with the same wages already paid from the mixed sheet.
-    payroll_fixture(true, "1.006").save(&path).unwrap();
-    let later = ledger
-        .import_excel(
-            &path,
-            payroll_selection(&[("工资", "司机工资"), ("外包", "外包服务费")]),
-            None,
-        )
-        .unwrap();
-    assert_eq!(later["entries"], json!([]));
-    assert_eq!(later["duplicates"], 4);
-}
-
-#[test]
-fn payroll_fee_errors_identify_bad_rows_and_allow_salary_only() {
-    let dir = tempfile::tempdir().unwrap();
-    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
-    let path = dir.path().join("当月_司机工资.xlsx");
-    for name in ["司机工资", "外包服务费"] {
-        ledger
-            .save("categories", json!({"kind":"支出","name":name}))
-            .unwrap();
-    }
-    let mut book = payroll_fixture(false, "1.005");
-    let sheet = book.add_worksheet().set_name("服务费").unwrap();
     sheet
-        .set_formula_result_default("")
-        .write_row(2, 2, ["车牌号", "外包服务费"])
+        .write_string(6, 0, "合计")
         .unwrap()
-        .write_number(3, 3, 100)
-        .unwrap()
-        .write_row(4, 2, ["沪A", "-25"])
-        .unwrap()
-        .write_string(5, 2, "沪B")
-        .unwrap()
-        .write_formula(5, 3, "=1+2")
+        .write_number(6, 23, 100.)
         .unwrap();
     book.save(&path).unwrap();
-    let bad = || payroll_selection(&[("外包", "司机工资"), ("服务费", "外包服务费")]);
-    let preview = ledger.import_excel(&path, bad(), None).unwrap();
-    let errors = preview["errors"].as_array().unwrap();
-    assert_eq!(errors.len(), 3);
-    for (i, error) in errors.iter().enumerate() {
-        assert!(error
-            .as_str()
-            .unwrap()
-            .contains(&format!("「服务费」第 {} 行", 4 + i)));
-    }
-    assert!(ledger.import_excel(&path, bad(), Some(preview)).is_err());
-    assert_eq!(ledger.data().unwrap()["entries"], json!([]));
-    assert_eq!(
-        ledger
-            .import_excel(&path, payroll_selection(&[("外包", "司机工资")]), None)
-            .unwrap()["errors"],
-        json!([])
-    );
-}
-
-fn salary_workbook(wage: &str) -> Workbook {
-    let mut workbook = Workbook::new();
-    let sheet = workbook.add_worksheet().set_name("工资明细").unwrap();
-    sheet
-        .write_string(1, 1, "本月工资")
-        .unwrap()
-        .write_string(4, 1, "司机工资")
-        .unwrap()
-        .write_string(4, 4, "车牌号")
-        .unwrap()
-        .write_formula(
-            5,
-            1,
-            rust_xlsxwriter::Formula::new("=70+30").set_result(wage),
-        )
-        .unwrap()
-        .write_string(5, 4, " 沪a12345 ")
-        .unwrap()
-        .write_number(6, 1, 80.25)
-        .unwrap()
-        .write_string(6, 4, "沪A12345")
-        .unwrap()
-        .write_number(7, 1, 0)
-        .unwrap()
-        .write_string(7, 4, "沪B00000")
-        .unwrap()
-        .write_string(8, 0, "其他员工")
-        .unwrap()
-        .write_formula(
-            9,
-            1,
-            rust_xlsxwriter::Formula::new("=SUM(B6:B9)").set_result("180.25"),
-        )
-        .unwrap();
-    workbook
-        .add_worksheet()
-        .set_name("另一张")
-        .unwrap()
-        .write_row(0, 0, ["车牌号", "司机工资"])
-        .unwrap()
-        .write_row(1, 0, ["沪A12345", "20"])
-        .unwrap();
-    workbook
-        .add_worksheet()
-        .set_name("不匹配")
-        .unwrap()
-        .write_row(0, 0, ["车牌号", "实发工资"])
-        .unwrap()
-        .write_string(1, 1, "司机工资")
-        .unwrap();
-    workbook
-}
-
-#[test]
-fn salary_matches_sheets_groups_per_plate_and_tracks_each_imported_sheet() {
-    let folder = tempfile::tempdir().unwrap();
-    let ledger = Ledger::open(folder.path().join("test.db")).unwrap();
-    let path = folder.path().join("本月_司机工资.xlsx");
-    salary_workbook("100").save(&path).unwrap();
-    let unavailable = || {
+    for old in ["司机工资", "外包服务费"] {
         assert!(ledger
-            .excel_import_info(&path)
-            .unwrap_err()
-            .contains("『司机工资』不存在或已停用"))
-    };
-    unavailable();
-    ledger
-        .save("categories", json!({"kind":"支出","name":"司机工资"}))
-        .unwrap();
-    ledger
-        .conn
-        .execute("UPDATE categories SET active=0 WHERE name='司机工资'", [])
-        .unwrap();
-    unavailable();
-    ledger
-        .save("categories", json!({"kind":"支出","name":"司机工资"}))
-        .unwrap();
-    let info = ledger.excel_import_info(&path).unwrap();
-    assert_eq!(info["sheets"], json!(["工资明细", "另一张"]));
-    assert_eq!(info["default_category"], "司机工资");
-    assert_eq!(info["kind"], "支出");
-    assert_eq!(info["requires_party"], false);
-    let select = || ImportOptions {
-        party: String::new(),
-        ..options(&["工资明细", "另一张"], "支出", "司机工资")
-    };
-    assert!(ledger
-        .import_excel(&path, options(&["不匹配"], "支出", "司机工资"), None)
-        .is_err());
-    let preview = ledger.import_excel(&path, select(), None).unwrap();
-    assert_eq!(preview["details"], 3);
-    assert_eq!(preview["entries"][0]["sources"], 2);
-    assert_eq!(preview["entries"][0]["cents"], 18025);
-    assert_eq!(preview["total"], 20025);
-    assert_eq!(preview["new_plates"], json!(["沪A12345"]));
-    assert_eq!(preview["new_addresses"], json!([]));
-    salary_workbook("101").save(&path).unwrap();
-    assert!(ledger
-        .import_excel(&path, select(), Some(preview.clone()))
-        .is_err());
-    assert_eq!(ledger.data().unwrap()["entries"], json!([]));
-    salary_workbook("100").save(&path).unwrap();
-    assert_eq!(
-        ledger.import_excel(&path, select(), Some(preview)).unwrap()["count"],
-        2
-    );
-    let repeated = ledger.import_excel(&path, select(), None).unwrap();
-    assert!(ledger.data().unwrap()["entries"]
+            .excel_import_info(&dir.path().join(format!("11月_{old}.xlsx")))
+            .is_err());
+    }
+    let select = |name: &str| fee_selection(&[("鼎驰11月员工实际工资", name)]);
+    assert!(ledger.excel_import_info(&path).unwrap()["sources"]
         .as_array()
         .unwrap()
         .iter()
-        .all(|entry| entry["party"] == "" && entry["invoiced"] == 0));
-    assert_eq!(repeated["entries"], json!([]));
-    assert_eq!(repeated["duplicates"], 3);
-    salary_workbook("102").save(&path).unwrap();
-    let conflict = ledger.import_excel(&path, select(), None).unwrap();
-    assert!(conflict["errors"][0].as_str().unwrap().contains("工资明细"));
-    assert!(ledger
-        .import_excel(&path, select(), Some(conflict))
-        .is_err());
+        .all(|s| s["enabled"] == false));
+    ledger
+        .save("categories", json!({"kind":"支出","name":"总外包服务费"}))
+        .unwrap();
+    assert_eq!(
+        ledger.excel_import_info(&path).unwrap()["sources"][2],
+        json!({"sheet":"鼎驰11月员工实际工资","category":"外包服务费","enabled":false})
+    );
+    for (index, expected) in [(0, 10000), (2, 201)] {
+        let name = FEES[index];
+        assert!(ledger.import_excel(&path, select(name), None).is_err());
+        ledger
+            .save("categories", json!({"kind":"支出","name":name}))
+            .unwrap();
+        assert_eq!(
+            ledger.excel_import_info(&path).unwrap()["sources"][index]["enabled"],
+            true
+        );
+        let preview = ledger.import_excel(&path, select(name), None).unwrap();
+        assert_eq!(preview["total"], expected);
+        assert_eq!(preview["entries"][0]["category"], name);
+        assert_eq!(
+            ledger
+                .import_excel(&path, select(name), Some(preview))
+                .unwrap()["count"],
+            1
+        );
+        assert_eq!(
+            ledger.import_excel(&path, select(name), None).unwrap()["entries"],
+            json!([])
+        );
+    }
+    let (category, source_fingerprint): (String, String) = ledger
+        .conn
+        .query_row(
+            "SELECT entries.category, sources.fingerprint
+             FROM excel_service_fee_sources AS sources
+             JOIN entries ON entries.id = sources.entry_id
+             WHERE sources.file_stem = ?1",
+            ["11月_总外包服务费|总外包服务费"],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(category, "外包服务费");
+    assert_eq!(
+        source_fingerprint,
+        fingerprint(&("总外包服务费", [("沪A12345", "1.005"); 2])).unwrap()
+    );
 }
 
 #[test]
-fn invalid_salaries_report_excel_row_numbers_and_block_the_batch() {
-    let folder = tempfile::tempdir().unwrap();
-    let ledger = Ledger::open(folder.path().join("test.db")).unwrap();
-    ledger
-        .save("categories", json!({"kind":"支出","name":"司机工资"}))
-        .unwrap();
-    let path = folder.path().join("测试_司机工资.xlsx");
-    let mut workbook = salary_workbook("100");
-    let sheet = workbook.add_worksheet().set_name("问题").unwrap();
-    sheet
-        .set_formula_result_default("")
-        .write_row(4, 3, ["车牌号", "司机工资"])
-        .unwrap()
-        .write_string(5, 3, "沪A1")
-        .unwrap()
-        .write_number(6, 4, 120)
-        .unwrap()
-        .write_row(7, 3, ["沪A2", "-1"])
-        .unwrap()
-        .write_row(8, 3, ["沪A3", "文字"])
-        .unwrap()
-        .write_row(9, 3, ["沪A4", "0.001"])
-        .unwrap()
-        .write_row(10, 3, ["沪A5", "0.00"])
-        .unwrap()
-        .write_formula(11, 4, "=1+2")
-        .unwrap();
-    workbook.save(&path).unwrap();
-    let select = || options(&["问题", "工资明细"], "支出", "司机工资");
-    let preview = ledger.import_excel(&path, select(), None).unwrap();
-    let errors = preview["errors"].as_array().unwrap();
-    assert_eq!(errors.len(), 6, "{errors:?}");
-    for (error, row) in errors.iter().zip([6, 7, 8, 9, 10, 12]) {
-        assert!(error
-            .as_str()
-            .unwrap()
-            .contains(&format!("「问题」第 {row} 行")));
+fn outsourcing_sample() {
+    let Some(path) = std::env::var_os("OUTSOURCING_SAMPLE") else {
+        return;
+    };
+    let path = std::path::Path::new(&path);
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(dir.path().join("test.db")).unwrap();
+    for name in FEES {
+        ledger
+            .save("categories", json!({"kind":"支出","name":name}))
+            .unwrap();
     }
-    assert!(errors[5].as_str().unwrap().contains("计算结果"));
-    assert!(ledger.import_excel(&path, select(), Some(preview)).is_err());
-    assert_eq!(ledger.data().unwrap()["entries"], json!([]));
+    let select = || fee_selection(&FEES.map(|name| ("鼎驰10月员工实际工资", name)));
+    let preview = ledger.import_excel(path, select(), None).unwrap();
+    assert_eq!(preview["errors"], json!([]));
+    for (i, (count, total)) in [(29, 145000), (29, 222807), (33, 3208519)]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(preview["sheets"][i]["category"], FEES[i]);
+        assert_eq!(preview["sheets"][i]["count"], count);
+        assert_eq!(preview["sheets"][i]["total"], total);
+    }
+    assert_eq!(preview["total"], 3576326);
+    assert_eq!(
+        ledger.import_excel(path, select(), Some(preview)).unwrap()["count"],
+        91
+    );
 }
 
 fn freight_sheet(workbook: &mut Workbook, name: &str, rows: &[(&str, &str)]) {
