@@ -368,6 +368,10 @@ impl Ledger {
                 conn.execute("INSERT OR IGNORE INTO categories(kind,name) VALUES('支出','提车费')", [])
                     .map_err(err)?;
             }
+            if conn.execute("INSERT OR IGNORE INTO settings VALUES('downstream_freight_seeded')", []).map_err(err)? > 0 {
+                conn.execute("INSERT OR IGNORE INTO categories(kind,name) VALUES('支出','下游运费')", [])
+                    .map_err(err)?;
+            }
             if conn.execute("INSERT OR IGNORE INTO settings VALUES('etc_fee_seeded')", []).map_err(err)? > 0 {
                 conn.execute("INSERT OR IGNORE INTO categories(kind,name) VALUES('支出','ETC费用')", [])
                     .map_err(err)?;

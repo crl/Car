@@ -136,8 +136,11 @@ fn builtin_importers() -> &'static ImportRegistry {
             .register("运费", freight::FreightImporter)
             .expect("unique freight importer");
         registry
-            .register("提车费", pickup::PickupImporter)
+            .register("提车费", pickup::CityFee::Pickup)
             .expect("unique pickup importer");
+        registry
+            .register("下游运费", pickup::CityFee::Downstream)
+            .expect("unique downstream importer");
         registry
             .register("倒板费", transfer_fee::TransferFeeImporter)
             .expect("unique transfer fee importer");

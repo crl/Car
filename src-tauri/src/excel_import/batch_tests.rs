@@ -487,13 +487,32 @@ fn pickup_sheet<'a>(workbook: &'a mut Workbook, name: &str, vin: bool) -> &'a mu
         sheet.write_string(1, 0, "VIN03").unwrap();
     }
     sheet
-        .write_row(0, offset, ["始发地", "目的地", "提车费", "卡车号"])
+        .write_row(
+            0,
+            offset,
+            [
+                "装车地城市",
+                "目的地城市",
+                "提车费",
+                "车牌号",
+                "客户名称",
+                "品牌",
+            ],
+        )
         .unwrap()
-        .write_row(1, offset, ["上海", "昆山", "50", "沪A12345"])
+        .write_row(
+            1,
+            offset,
+            ["上海", "昆山", "50", "沪A12345", "华通", "宝马"],
+        )
         .unwrap();
     if !vin {
         sheet
-            .write_row(2, offset, ["上海", "昆山", "50", "沪A12345"])
+            .write_row(
+                2,
+                offset,
+                ["上海", "昆山", "50", "沪A12345", "华通", "宝马"],
+            )
             .unwrap();
     }
     let last = if vin { 2 } else { 3 };
@@ -1071,8 +1090,13 @@ fn existing_freight_and_pickup_source_records_still_prevent_duplicate_entries() 
         let preview = ledger
             .import_excel(&path, options(&["明细"], kind, name), None)
             .unwrap();
-        assert_eq!(preview["errors"], json!([]), "{name}");
-        assert_eq!(preview["duplicates"], duplicates, "{name}");
+        if name == "提车费" {
+            // The legacy fingerprint lacks customer and brand. Block rebooking it.
+            assert!(preview["errors"][0].as_str().unwrap().contains("已导入"));
+        } else {
+            assert_eq!(preview["errors"], json!([]), "{name}");
+            assert_eq!(preview["duplicates"], duplicates, "{name}");
+        }
         assert_eq!(preview["entries"], json!([]), "{name}");
     }
 }
@@ -1152,9 +1176,11 @@ fn pickup_import_reports_missing_headers_and_invalid_amounts() {
     pickup_sheet(&mut workbook, "国产", false)
         .write_number(1, 2, 0)
         .unwrap();
-    freight_sheet(&mut workbook, "其他表", &[("VIN01", "50")]);
+    workbook.add_worksheet().set_name("其他表").unwrap()
+        .write_row(0, 0, ["始发地", "目的地", "提车费", "卡车号"]).unwrap();
     workbook.save(&path).unwrap();
     let info = ledger.excel_import_info(&path).unwrap();
+    assert_eq!(info["requires_party"], false);
     assert_eq!(info["sheets"], json!(["国产"]));
     let error = ledger
         .import_excel(&path, options(&["其他表"], "支出", "提车费"), None)
@@ -1913,4 +1939,74 @@ fn unknown_expense_uses_the_route_fee_rule_when_headers_match() {
             .unwrap_err(),
         income_error
     );
+}
+
+#[test]
+fn downstream_groups_by_customer_and_brand_and_skips_count_footer() {
+    let folder = tempfile::tempdir().unwrap();
+    let ledger = Ledger::open(folder.path().join("ledger.db")).unwrap();
+    let path = folder.path().join("本月_下游运费.xlsx");
+    let mut book = Workbook::new();
+    let sheet = book.add_worksheet().set_name("明细").unwrap();
+    sheet
+        .write_row(
+            0,
+            0,
+            [
+                "车架号",
+                "装车地城市",
+                "目的地城市",
+                "客户名称",
+                "品牌",
+                "供应商运费",
+                "车牌号",
+            ],
+        )
+        .unwrap();
+    for (i, (party, brand)) in [("甲", "A"), ("甲", "A"), ("乙", "A"), ("甲", "B")]
+        .into_iter()
+        .enumerate()
+    {
+        sheet
+            .write_row(
+                i as u32 + 1,
+                1,
+                ["上海", "昆山", party, brand, "50", "外协"],
+            )
+            .unwrap();
+    }
+    sheet
+        .write_number(5, 0, 4)
+        .unwrap()
+        .write_number(5, 5, 200)
+        .unwrap();
+    book.save(&path).unwrap();
+    let info = ledger.excel_import_info(&path).unwrap();
+    assert_eq!(info["requires_party"], false);
+    assert_eq!(info["default_category"], "下游运费");
+    let selection = || {
+        let mut opts = options(&["明细"], "支出", "下游运费");
+        opts.party.clear();
+        opts
+    };
+    let preview = ledger.import_excel(&path, selection(), None).unwrap();
+    assert_eq!(preview["errors"], json!([]));
+    assert_eq!(preview["details"], 4);
+    assert_eq!(preview["total"], 20000);
+    assert_eq!(preview["new_plates"], json!(["外协"]));
+    assert_eq!(
+        ledger
+            .import_excel(&path, selection(), Some(preview))
+            .unwrap()["count"],
+        3
+    );
+    let saved = ledger.data().unwrap();
+    assert!(saved["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["party"] == "甲" && entry["brand"] == "A" && entry["cents"] == 10000));
+    let repeat = ledger.import_excel(&path, selection(), None).unwrap();
+    assert_eq!(repeat["duplicates"], 4);
+    assert_eq!(repeat["entries"], json!([]));
 }

@@ -189,7 +189,12 @@ fn formula_missing(sheet: &str, line: usize, label: &str) -> String {
     }
 }
 
-fn read_detail(row: &[Data], columns: &[usize], line: usize, amount_label: &str) -> Result<Detail> {
+pub(super) fn read_detail(
+    row: &[Data],
+    columns: &[usize],
+    line: usize,
+    amount_label: &str,
+) -> Result<Detail> {
     let raw = RawDetail::read(row, columns);
     if !raw.has_route_and_plate() {
         return Err("车牌号、装车地或目的地缺失".into());
